@@ -8,6 +8,15 @@ A Model Context Protocol (MCP) server that enables Claude Code to analyze, downl
 
 **🔗 Repository:** [https://github.com/juanma-wp/wordpress-org-mcp](https://github.com/juanma-wp/wordpress-org-mcp)
 
+## What's new in 1.1
+
+- **New tools:** `list_plugin_versions`, `get_plugin_readme` and `compare_plugin_versions`.
+- **Fixed:** `search_plugins` always returned an empty list, and `compare_plugins` / `get_file_diff` never matched any file.
+- **Security:** plugin slugs, versions and file paths can no longer reach outside the plugin folders, including from a malicious ZIP.
+- **Downloads:** "latest" is now cached per version (`hello-dolly.1.7.2.zip`), so new releases are picked up.
+
+See [CHANGELOG.md](https://github.com/juanma-wp/wordpress-org-mcp/blob/main/CHANGELOG.md) for the full list.
+
 ## Features
 
 - **Search plugins** on WordPress.org by keyword
@@ -20,6 +29,8 @@ A Model Context Protocol (MCP) server that enables Claude Code to analyze, downl
 - **Read readme sections** (description, FAQ, changelog) as plain text
 
 ## Installation & Setup
+
+Requires Node.js 18 or later.
 
 ```bash
 # Register with Claude CLI
@@ -61,6 +72,8 @@ Download a plugin from WordPress.org.
 - `slug` (string): Plugin slug
 - `version` (string, optional): Version (default: "latest")
 
+Returns the path of the ZIP in the cache. Files are named `<slug>.<version>.zip` (e.g. `hello-dolly.1.7.2.zip`); "latest" is resolved to the current version first, so a new release is downloaded instead of reusing an older ZIP.
+
 ### `extract_plugin`
 Extract a downloaded plugin ZIP file.
 
@@ -89,6 +102,8 @@ Compare local plugin with WordPress.org version.
 - `local_path` (string): Path to local plugin directory
 - `wp_org_slug` (string): WordPress.org plugin slug
 - `format` (string, optional): "summary" or "detailed" (default: "summary")
+
+`.git`, `.svn` and `node_modules` folders are skipped.
 
 **Example:**
 ```
@@ -156,6 +171,11 @@ What changed in hello-dolly since 1.6?
    Show me the diff for "includes/class-auth.php" between my plugin and "jwt-authentication-for-wp-rest-api"
    ```
 
+5. **See what changed upstream:**
+   ```
+   List the versions of "jwt-authentication-for-wp-rest-api", show its changelog, and compare the last two releases
+   ```
+
 ## Plugin Storage Locations
 
 The server stores downloaded and extracted plugins in system directories to avoid cluttering your project workspace:
@@ -165,6 +185,8 @@ The server stores downloaded and extracted plugins in system directories to avoi
 **macOS:**
 - **Cache** (downloads): `~/Library/Caches/wordpress-org-mcp/`
 - **Extractions**: `/tmp/wordpress-org-mcp-extractions/`
+
+Each plugin is extracted to `<slug>/`; versions extracted by `compare_plugin_versions` go to `<slug>@<version>/`.
 
 **Linux:**
 - **Cache** (downloads): `~/.cache/wordpress-org-mcp/` (or `$XDG_CACHE_HOME/wordpress-org-mcp/`)
@@ -185,6 +207,7 @@ export WP_MCP_EXTRACT_DIR="/path/to/custom/extractions"
 
 # Register the MCP server (will use custom paths)
 claude mcp add wordpress-org npx wordpress-org-mcp-server
+```
 
 **Persistent Setup:**
 Add the environment variables to your shell profile (`.bashrc`, `.zshrc`, `.bash_profile`, etc.):
@@ -216,6 +239,12 @@ npm run build
 
 # Start the server
 npm start
+
+# Unit tests
+npm test
+
+# Integration tests (build the server and call the real WordPress.org API)
+npm run test:integration
 ```
 
 ## Troubleshooting
@@ -232,4 +261,4 @@ npm start
 - Text files (.txt, .md)
 - Configuration files (.json, .xml, .yml)
 
-Binary files are compared by size only.
+Binary files are compared byte by byte and reported as identical or different, without a text diff.
