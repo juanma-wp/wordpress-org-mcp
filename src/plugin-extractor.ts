@@ -6,6 +6,44 @@ import { pipeline } from 'stream/promises';
 import { SystemPaths } from './system-paths.js';
 import { assertValidSlug, assertValidVersion, resolveWithin } from './validation.js';
 
+/** Directories that never hold plugin source worth searching. */
+const SEARCH_IGNORED_DIRS = new Set(['.git', '.svn', 'node_modules']);
+/** Files larger than this are skipped when searching (usually bundled or minified assets). */
+const SEARCH_MAX_FILE_BYTES = 1024 * 1024;
+/** Bytes inspected for a NUL byte to decide whether a file is binary. */
+const BINARY_SNIFF_BYTES = 8000;
+/** Matched lines longer than this are cut in search results. */
+const SEARCH_MAX_LINE_CHARS = 300;
+
+/** Options for searching the code of an extracted plugin. */
+export interface CodeSearchOptions {
+  /** Text or regular expression to look for */
+  pattern: string;
+  /** Treat pattern as a regular expression (default: plain text) */
+  regex?: boolean;
+  /** Match case exactly (default: false) */
+  caseSensitive?: boolean;
+  /** Only search files with this extension, e.g. ".php" */
+  extension?: string;
+  /** Stop after this many matching lines (default: 100) */
+  maxResults?: number;
+}
+
+/** A single line that matched a code search. */
+export interface CodeSearchMatch {
+  file: string;
+  line: number;
+  text: string;
+}
+
+/** Result of searching the code of an extracted plugin. */
+export interface CodeSearchResult {
+  matches: CodeSearchMatch[];
+  filesSearched: number;
+  /** True when maxResults was reached and more matches may exist */
+  truncated: boolean;
+}
+
 /**
  * Represents a plugin that has been extracted from a ZIP file.
  * Contains metadata about the extraction location and included files.
@@ -249,5 +287,84 @@ export class PluginExtractor {
 
     await buildStructure(extractedPlugin.extractPath, structure);
     return structure;
+  }
+
+  /**
+   * Search the text files under a plugin directory, line by line.
+   * Skips .git, .svn and node_modules, binary files and files over 1 MB.
+   * @param rootDir - Plugin directory to search
+   * @param options - Pattern and filters
+   * @returns Matching lines with file paths relative to rootDir
+   * @throws Error if the pattern is empty or not a valid regular expression
+   */
+  async searchPluginCode(rootDir: string, options: CodeSearchOptions): Promise<CodeSearchResult> {
+    const { pattern, regex = false, caseSensitive = false, extension, maxResults = 100 } = options;
+    if (typeof pattern !== 'string' || pattern.length === 0) {
+      throw new Error('Search pattern must be a non-empty string');
+    }
+
+    const source = regex ? pattern : pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    let matcher: RegExp;
+    try {
+      matcher = new RegExp(source, caseSensitive ? '' : 'i');
+    } catch (error) {
+      throw new Error(`Invalid regular expression: ${(error as Error).message}`);
+    }
+
+    const result: CodeSearchResult = { matches: [], filesSearched: 0, truncated: false };
+
+    const searchDir = async (dir: string): Promise<void> => {
+      const entries = await fs.readdir(dir, { withFileTypes: true });
+      entries.sort((a, b) => a.name.localeCompare(b.name));
+
+      for (const entry of entries) {
+        if (result.truncated) {
+          return;
+        }
+        const fullPath = path.join(dir, entry.name);
+
+        if (entry.isDirectory()) {
+          if (!SEARCH_IGNORED_DIRS.has(entry.name)) {
+            await searchDir(fullPath);
+          }
+          continue;
+        }
+        if (!entry.isFile() || (extension && path.extname(entry.name) !== extension)) {
+          continue;
+        }
+
+        const stats = await fs.stat(fullPath);
+        if (stats.size > SEARCH_MAX_FILE_BYTES) {
+          continue;
+        }
+        const buffer = await fs.readFile(fullPath);
+        if (buffer.subarray(0, BINARY_SNIFF_BYTES).includes(0)) {
+          continue;
+        }
+
+        result.filesSearched++;
+        const relativePath = path.relative(rootDir, fullPath).split(path.sep).join('/');
+        const lines = buffer.toString('utf-8').split(/\r?\n/);
+
+        for (let i = 0; i < lines.length; i++) {
+          if (!matcher.test(lines[i])) {
+            continue;
+          }
+          if (result.matches.length >= maxResults) {
+            result.truncated = true;
+            return;
+          }
+          const text = lines[i].trim();
+          result.matches.push({
+            file: relativePath,
+            line: i + 1,
+            text: text.length > SEARCH_MAX_LINE_CHARS ? `${text.slice(0, SEARCH_MAX_LINE_CHARS)}…` : text
+          });
+        }
+      }
+    };
+
+    await searchDir(rootDir);
+    return result;
   }
 }

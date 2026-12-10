@@ -263,4 +263,77 @@ describe('PluginExtractor', () => {
       expect(root).toBe(extractPath);
     });
   });
+
+  describe('searchPluginCode', () => {
+    const root = path.join(testFixturesDir, 'search-plugin');
+
+    beforeEach(async () => {
+      await fs.mkdir(path.join(root, 'includes'), { recursive: true });
+      await fs.mkdir(path.join(root, 'node_modules', 'dep'), { recursive: true });
+      await fs.writeFile(
+        path.join(root, 'plugin.php'),
+        "<?php\nadd_action('init', 'boot');\nADD_ACTION('wp_ajax_save', 'save');\n"
+      );
+      await fs.writeFile(path.join(root, 'includes', 'db.php'), '<?php\n$wpdb->query($sql);\n');
+      await fs.writeFile(path.join(root, 'includes', 'app.js'), "add_action('js');\n");
+      await fs.writeFile(path.join(root, 'node_modules', 'dep', 'index.php'), "add_action('dep');\n");
+      await fs.writeFile(path.join(root, 'logo.png'), Buffer.from([0x89, 0x00, 0x61, 0x64, 0x64, 0x5f]));
+    });
+
+    it('should find plain text case-insensitively with file and line', async () => {
+      const result = await extractor.searchPluginCode(root, { pattern: 'add_action' });
+
+      expect(result.matches).toEqual([
+        { file: 'includes/app.js', line: 1, text: "add_action('js');" },
+        { file: 'plugin.php', line: 2, text: "add_action('init', 'boot');" },
+        { file: 'plugin.php', line: 3, text: "ADD_ACTION('wp_ajax_save', 'save');" }
+      ]);
+      expect(result.truncated).toBe(false);
+    });
+
+    it('should skip ignored directories and binary files', async () => {
+      const result = await extractor.searchPluginCode(root, { pattern: 'add' });
+
+      expect(result.matches.map((m) => m.file)).not.toContain('node_modules/dep/index.php');
+      expect(result.matches.map((m) => m.file)).not.toContain('logo.png');
+      expect(result.filesSearched).toBe(3);
+    });
+
+    it('should respect case sensitivity and extension filters', async () => {
+      const result = await extractor.searchPluginCode(root, {
+        pattern: 'add_action',
+        caseSensitive: true,
+        extension: '.php'
+      });
+
+      expect(result.matches).toEqual([{ file: 'plugin.php', line: 2, text: "add_action('init', 'boot');" }]);
+    });
+
+    it('should treat plain text patterns literally', async () => {
+      const result = await extractor.searchPluginCode(root, { pattern: '$wpdb->query(' });
+
+      expect(result.matches).toEqual([{ file: 'includes/db.php', line: 2, text: '$wpdb->query($sql);' }]);
+    });
+
+    it('should support regular expressions', async () => {
+      const result = await extractor.searchPluginCode(root, { pattern: "wp_ajax_\\w+", regex: true });
+
+      expect(result.matches).toHaveLength(1);
+      expect(result.matches[0].file).toBe('plugin.php');
+    });
+
+    it('should stop at maxResults and flag the result as truncated', async () => {
+      const result = await extractor.searchPluginCode(root, { pattern: 'add_action', maxResults: 2 });
+
+      expect(result.matches).toHaveLength(2);
+      expect(result.truncated).toBe(true);
+    });
+
+    it('should reject empty patterns and invalid regular expressions', async () => {
+      await expect(extractor.searchPluginCode(root, { pattern: '' })).rejects.toThrow(/non-empty/);
+      await expect(extractor.searchPluginCode(root, { pattern: '(', regex: true })).rejects.toThrow(
+        /Invalid regular expression/
+      );
+    });
+  });
 });

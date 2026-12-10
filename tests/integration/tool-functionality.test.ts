@@ -453,4 +453,53 @@ describe('MCP Tool Functionality Integration', () => {
       ).rejects.toThrow();
     }, getTimeout(15000));
   });
+
+  describe('search_plugin_code tool', () => {
+    test('should find a WordPress hook in the plugin code', async () => {
+      const client = testClient.getClient();
+
+      const response = await callTool(client, 'search_plugin_code', {
+        slug: testPluginSlug,
+        pattern: 'add_action'
+      }) as any;
+
+      const text = response.content[0].text;
+      expect(text).toMatch(/^\d+ matches in \d+ files/);
+      expect(text).toMatch(/hello\.php:\d+: .*add_action/);
+    }, getTimeout(30000));
+
+    test('should search a specific version with a regular expression', async () => {
+      const client = testClient.getClient();
+
+      const response = await callTool(client, 'search_plugin_code', {
+        slug: testPluginSlug,
+        version: '1.6',
+        pattern: 'function\\s+hello_dolly',
+        regex: true
+      }) as any;
+
+      const text = response.content[0].text;
+      expect(text).toContain('hello-dolly 1.6');
+      expect(text).toMatch(/hello\.php:\d+: function hello_dolly/);
+    }, getTimeout(30000));
+
+    test('should report when nothing matches', async () => {
+      const client = testClient.getClient();
+
+      const response = await callTool(client, 'search_plugin_code', {
+        slug: testPluginSlug,
+        pattern: 'this-text-does-not-exist-anywhere'
+      }) as any;
+
+      expect(response.content[0].text).toMatch(/^No matches/);
+    }, getTimeout(30000));
+
+    test('should reject an invalid regular expression', async () => {
+      const client = testClient.getClient();
+
+      await expect(
+        callTool(client, 'search_plugin_code', { slug: testPluginSlug, pattern: '(', regex: true })
+      ).rejects.toThrow(/Invalid regular expression/);
+    }, getTimeout(30000));
+  });
 });

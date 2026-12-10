@@ -12,6 +12,7 @@ import { WordPressOrgAPI } from './wordpress-api.js';
 import { PluginExtractor } from './plugin-extractor.js';
 import { PluginComparator } from './plugin-comparator.js';
 import * as path from 'path';
+import * as fs from 'fs/promises';
 import { createRequire } from 'module';
 import { assertValidSlug } from './validation.js';
 
@@ -186,6 +187,47 @@ export class WordPressOrgMCPServer {
           }
         },
         {
+          name: 'search_plugin_code',
+          description: 'Search the code of a WordPress.org plugin for text or a regular expression. Downloads and extracts the plugin first if needed. Returns file, line number and line for each match.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              slug: {
+                type: 'string',
+                description: 'Plugin slug'
+              },
+              pattern: {
+                type: 'string',
+                description: 'Text to search for (or a regular expression when regex is true), e.g. "wp_ajax_" or "\\$wpdb->query\\("'
+              },
+              version: {
+                type: 'string',
+                description: 'Search a specific released version instead of the already extracted (or latest) copy'
+              },
+              regex: {
+                type: 'boolean',
+                description: 'Treat pattern as a JavaScript regular expression (default: false)',
+                default: false
+              },
+              case_sensitive: {
+                type: 'boolean',
+                description: 'Match case exactly (default: false)',
+                default: false
+              },
+              extension: {
+                type: 'string',
+                description: 'Only search files with this extension (e.g., ".php", ".js")'
+              },
+              max_results: {
+                type: 'number',
+                description: 'Maximum number of matching lines to return (default: 100, max: 1000)',
+                default: 100
+              }
+            },
+            required: ['slug', 'pattern']
+          }
+        },
+        {
           name: 'compare_plugins',
           description: 'Compare a local plugin with a WordPress.org plugin',
           inputSchema: {
@@ -312,6 +354,8 @@ export class WordPressOrgMCPServer {
             return await this.handleListPluginFiles(args);
           case 'read_plugin_file':
             return await this.handleReadPluginFile(args);
+          case 'search_plugin_code':
+            return await this.handleSearchPluginCode(args);
           case 'compare_plugins':
             return await this.handleComparePlugins(args);
           case 'get_file_diff':
@@ -482,6 +526,82 @@ export class WordPressOrgMCPServer {
         }
       ]
     };
+  }
+
+  /**
+   * Handle search_plugin_code tool requests.
+   * Searches an extracted plugin, extracting it first when it is not on disk yet.
+   * @param args - Tool arguments containing slug, pattern and optional version, regex,
+   *               case_sensitive, extension and max_results
+   * @returns MCP response with "file:line: text" matches and a summary line
+   * @throws McpError if the plugin cannot be fetched or the pattern is invalid
+   */
+  private async handleSearchPluginCode(args: any) {
+    const { slug, pattern, version, regex = false, case_sensitive = false, extension } = args;
+    assertValidSlug(slug);
+    const maxResults = Math.min(Math.max(Math.floor(Number(args.max_results) || 100), 1), 1000);
+
+    let root: string;
+    if (version) {
+      root = await this.extractVersion(slug, version);
+    } else {
+      const extractPath = path.join(this.extractor.extractDir, slug);
+      const alreadyExtracted = await fs.stat(extractPath).then((s) => s.isDirectory(), () => false);
+      root = alreadyExtracted
+        ? await this.extractor.getPluginRoot({ slug, extractPath, files: [] })
+        : await this.extractLatest(slug);
+    }
+
+    let result;
+    try {
+      result = await this.extractor.searchPluginCode(root, {
+        pattern,
+        regex,
+        caseSensitive: case_sensitive,
+        extension,
+        maxResults
+      });
+    } catch (error) {
+      throw new McpError(ErrorCode.InvalidParams, (error as Error).message);
+    }
+
+    const lines = result.matches.map((m) => `${m.file}:${m.line}: ${m.text}`);
+    const files = new Set(result.matches.map((m) => m.file)).size;
+    let summary = result.matches.length === 0
+      ? `No matches for "${pattern}" in ${result.filesSearched} files of ${slug}${version ? ` ${version}` : ''}.`
+      : `${result.matches.length} matches in ${files} files (${result.filesSearched} files searched) in ${slug}${version ? ` ${version}` : ''}.`;
+    if (result.truncated) {
+      summary += ` Stopped at ${maxResults} matches; narrow the pattern or raise max_results to see more.`;
+    }
+
+    return {
+      content: [
+        {
+          type: 'text' as const,
+          text: [summary, ...lines].join('\n')
+        }
+      ]
+    };
+  }
+
+  /**
+   * Download and extract the latest version of a plugin into "<slug>".
+   * @param slug - Plugin slug
+   * @returns Path to the plugin's root directory
+   * @throws McpError if the plugin cannot be downloaded or extracted
+   */
+  private async extractLatest(slug: string): Promise<string> {
+    const zipPath = await this.api.downloadPlugin(slug);
+    if (!zipPath) {
+      throw new McpError(ErrorCode.InvalidRequest, `Failed to download plugin: ${slug}`);
+    }
+
+    const extracted = await this.extractor.extractPlugin(zipPath, slug);
+    if (!extracted) {
+      throw new McpError(ErrorCode.InternalError, `Failed to extract plugin: ${slug}`);
+    }
+
+    return this.extractor.getPluginRoot(extracted);
   }
 
   /**

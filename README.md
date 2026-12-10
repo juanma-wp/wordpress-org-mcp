@@ -25,6 +25,7 @@ See [CHANGELOG.md](https://github.com/juanma-wp/wordpress-org-mcp/blob/main/CHAN
 - **Compare local plugins** with WordPress.org versions
 - **Generate detailed diffs** between plugin versions
 - **Browse plugin file structures**
+- **Search plugin code** for text or regular expressions (hooks, functions, risky calls)
 - **List released versions** and **compare two releases** of a plugin
 - **Read readme sections** (description, FAQ, changelog) as plain text
 
@@ -94,6 +95,28 @@ Read contents of a specific plugin file.
 **Parameters:**
 - `slug` (string): Plugin slug
 - `file_path` (string): Relative path to file
+
+### `search_plugin_code`
+Search a plugin's code for text or a regular expression. Downloads and extracts the latest version first if the plugin isn't extracted yet. Skips `.git`, `.svn`, `node_modules`, binary files and files over 1 MB.
+
+**Parameters:**
+- `slug` (string): Plugin slug
+- `pattern` (string): Text to search for, or a regular expression when `regex` is true
+- `version` (string, optional): Search a specific released version (extracted to `<slug>@<version>/`)
+- `regex` (boolean, optional): Treat `pattern` as a JavaScript regular expression (default: false)
+- `case_sensitive` (boolean, optional): Match case exactly (default: false)
+- `extension` (string, optional): Only search files with this extension (.php, .js, etc.)
+- `max_results` (number, optional): Maximum matching lines to return (default: 100, max: 1000)
+
+Returns one `file:line: text` entry per matching line, after a summary of how many matches and files were found.
+
+**Example:**
+```
+Where does "contact-form-7" register AJAX handlers?
+- slug: "contact-form-7"
+- pattern: "wp_ajax_"
+- extension: ".php"
+```
 
 ### `compare_plugins`
 Compare local plugin with WordPress.org version.
@@ -174,6 +197,11 @@ What changed in hello-dolly since 1.6?
 5. **See what changed upstream:**
    ```
    List the versions of "jwt-authentication-for-wp-rest-api", show its changelog, and compare the last two releases
+   ```
+
+6. **Find how a plugin does something:**
+   ```
+   Search "jwt-authentication-for-wp-rest-api" for where it registers REST routes
    ```
 
 ## Plugin Storage Locations
