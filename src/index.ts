@@ -12,7 +12,11 @@ import { WordPressOrgAPI } from './wordpress-api.js';
 import { PluginExtractor } from './plugin-extractor.js';
 import { PluginComparator } from './plugin-comparator.js';
 import * as path from 'path';
+import { createRequire } from 'module';
 import { assertValidSlug } from './validation.js';
+
+/** Package version, reported to MCP clients during initialization */
+const { version: packageVersion } = createRequire(import.meta.url)('../package.json') as { version: string };
 
 /**
  * WordPress.org MCP (Model Context Protocol) Server
@@ -46,7 +50,7 @@ export class WordPressOrgMCPServer {
     this.server = new Server(
       {
         name: 'wordpress-org-mcp-server',
-        version: '1.0.0',
+        version: packageVersion,
       },
       {
         capabilities: {

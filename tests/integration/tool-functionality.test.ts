@@ -118,7 +118,8 @@ describe('MCP Tool Functionality Integration', () => {
       }) as any;
 
       expect(response.content[0].text).toContain('Plugin downloaded to:');
-      expect(response.content[0].text).toContain(`${testPluginSlug}.zip`);
+      // "latest" is cached under the resolved version, e.g. hello-dolly.1.7.2.zip
+      expect(response.content[0].text).toMatch(new RegExp(`${testPluginSlug}\\.[0-9.]+\\.zip`));
     }, getTimeout(30000));
 
     test('should handle version parameter', async () => {
