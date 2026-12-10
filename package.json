@@ -24,7 +24,7 @@
     "test:coverage": "jest --coverage tests --testPathIgnorePatterns=tests/integration"
   },
   "keywords": ["mcp", "wordpress", "plugin", "analysis"],
-  "author": "Your Name",
+  "author": "JuanMa Garrido (https://github.com/juanma-wp)",
   "license": "MIT",
   "repository": {
     "type": "git",
