@@ -5,6 +5,8 @@
 ### Added
 - `search_plugin_code`: search a plugin's code for text or a regular expression and get `file:line: text` matches. Works on the extracted copy, the latest version or a specific version, with case, extension and result-limit options.
 - `security_review`: heuristic security review of a plugin's PHP code. Between two releases it reports removed nonce/capability checks and sanitization, newly added risky calls (eval, unserialize, unprepared SQL, open REST routes, `wp_ajax_nopriv_`, …) and likely hardening; without `from_version` it scans the whole plugin.
+- `find_repository_url`, `download_from_repository`, `compare_with_repository` and `compare_local_with_source`: find a plugin's source repository (GitHub, GitLab or Bitbucket) from its headers, readme, `composer.json` or `package.json`, download it with git or as a ZIP, and compare it with the WordPress.org build or a local copy. Repository URLs from plugin files are validated and git runs without a shell. New `WP_MCP_REPO_DIR` setting.
+- `docs/LOCAL_TESTING.md`: how to run a local build in Claude Desktop and Claude Code.
 
 ## 1.1.1 — 2026-12-10
 

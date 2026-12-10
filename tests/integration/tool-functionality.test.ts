@@ -545,4 +545,28 @@ describe('MCP Tool Functionality Integration', () => {
       ).rejects.toThrow();
     }, getTimeout(15000));
   });
+
+  describe('find_repository_url tool', () => {
+    test('should find the GitHub repository declared by a plugin', async () => {
+      const client = testClient.getClient();
+
+      const response = await callTool(client, 'find_repository_url', { slug: 'query-monitor' }) as any;
+
+      expect(response.content[0].text).toContain('Repository URL: https://github.com/johnbillion/query-monitor');
+    }, getTimeout(60000));
+
+    test('should say so when a plugin declares no repository', async () => {
+      const client = testClient.getClient();
+
+      const response = await callTool(client, 'find_repository_url', { slug: testPluginSlug }) as any;
+
+      expect(response.content[0].text).toContain(`No repository URL found for plugin: ${testPluginSlug}`);
+    }, getTimeout(30000));
+
+    test('should reject invalid slugs', async () => {
+      const client = testClient.getClient();
+
+      await expect(callTool(client, 'find_repository_url', { slug: '../etc' })).rejects.toThrow();
+    }, getTimeout(15000));
+  });
 });

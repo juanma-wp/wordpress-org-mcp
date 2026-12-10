@@ -27,6 +27,7 @@ See [CHANGELOG.md](https://github.com/juanma-wp/wordpress-org-mcp/blob/main/CHAN
 - **Browse plugin file structures**
 - **Search plugin code** for text or regular expressions (hooks, functions, risky calls)
 - **Security review** of a release: removed nonce/capability checks, newly added risky calls, likely hardening
+- **Find a plugin's source repository** on GitHub, GitLab or Bitbucket, download it, and compare it with the WordPress.org build or with your local copy
 - **List released versions** and **compare two releases** of a plugin
 - **Read readme sections** (description, FAQ, changelog) as plain text
 
@@ -196,6 +197,59 @@ Is it safe to update contact-form-7 from 6.2.4? Review what changed.
 - from_version: "6.2.4"
 ```
 
+### `find_repository_url`
+Find a plugin's source code repository on GitHub, GitLab or Bitbucket. Looks at the main plugin file headers (`Plugin URI`, `GitHub Plugin URI`, …), `readme.txt`/`README.md`, `composer.json` and `package.json`, and picks the most likely URL. If none is found it says so; it never guesses a repository from the author's name.
+
+**Parameters:**
+- `slug` (string): Plugin slug
+
+**Example:**
+```
+Find the GitHub repository for "query-monitor"
+```
+
+### `download_from_repository`
+Download the default branch of a plugin's source repository.
+
+**Parameters:**
+- `slug` (string): Plugin slug
+- `method` (string, optional): "git" (shallow clone, needs git installed) or "http" (ZIP archive, no git needed) (default: "git"; falls back to "http" if git fails)
+
+Note: archives downloaded with "http" leave out files the repository marks as `export-ignore`, so they can contain fewer files than a git clone.
+
+**Example:**
+```
+Download the original source code for "query-monitor" from its repository
+```
+
+### `compare_with_repository`
+Compare the WordPress.org build of a plugin with its source repository, grouped by PHP, JS and CSS. Useful to spot build artifacts, minified files and code that is only in one of them.
+
+**Parameters:**
+- `slug` (string): Plugin slug
+- `format` (string, optional): "summary", "code-focused" (PHP/JS/CSS analysis) or "detailed" (every file) (default: "code-focused")
+
+**Example:**
+```
+Compare the WordPress.org version of "query-monitor" with its GitHub repository
+```
+
+### `compare_local_with_source`
+Compare your local plugin with its original source: the repository when one is found and downloads, otherwise the WordPress.org version. The report says which one was used.
+
+**Parameters:**
+- `local_path` (string): Path to your local plugin directory
+- `wp_org_slug` (string): WordPress.org plugin slug to use as reference
+- `prefer_repo` (boolean, optional): Use the repository when available (default: true); set to false to compare with WordPress.org only
+- `format` (string, optional): "summary", "code-focused" or "detailed" (default: "code-focused")
+
+**Example:**
+```
+Compare my local plugin at "/path/to/my-jwt-auth" with the original "jwt-authentication-for-wp-rest-api" source code
+```
+
+**Security:** repository URLs come from third-party plugin files, so they are treated as untrusted. Only GitHub, GitLab and Bitbucket URLs whose owner and repository names are plain names (letters, digits, `.`, `_`, `-`) are accepted, and git runs without a shell. A plugin cannot make the server run commands.
+
 ## Example Workflow
 
 1. **Search for similar plugins:**
@@ -233,6 +287,11 @@ Is it safe to update contact-form-7 from 6.2.4? Review what changed.
    Run a security review of "jwt-authentication-for-wp-rest-api" from the version I have installed to the latest
    ```
 
+8. **Compare with the original source code:**
+   ```
+   Compare my local plugin at "/path/to/my/plugin" with the original "jwt-authentication-for-wp-rest-api" source code
+   ```
+
 ## Plugin Storage Locations
 
 The server stores downloaded and extracted plugins in system directories to avoid cluttering your project workspace:
@@ -243,7 +302,7 @@ The server stores downloaded and extracted plugins in system directories to avoi
 - **Cache** (downloads): `~/Library/Caches/wordpress-org-mcp/`
 - **Extractions**: `/tmp/wordpress-org-mcp-extractions/`
 
-Each plugin is extracted to `<slug>/`; versions extracted by `compare_plugin_versions` go to `<slug>@<version>/`.
+Each plugin is extracted to `<slug>/`; versions extracted by `compare_plugin_versions` go to `<slug>@<version>/`. Source repositories are downloaded to `repositories/<slug>-repo/` inside the extractions directory.
 
 **Linux:**
 - **Cache** (downloads): `~/.cache/wordpress-org-mcp/` (or `$XDG_CACHE_HOME/wordpress-org-mcp/`)
@@ -261,6 +320,7 @@ Set these environment variables before registering the MCP server:
 # Set custom paths
 export WP_MCP_CACHE_DIR="/path/to/custom/cache"
 export WP_MCP_EXTRACT_DIR="/path/to/custom/extractions"
+export WP_MCP_REPO_DIR="/path/to/custom/repositories"
 
 # Register the MCP server (will use custom paths)
 claude mcp add wordpress-org npx wordpress-org-mcp-server
@@ -278,6 +338,7 @@ source ~/.zshrc
 **Environment Variables:**
 - `WP_MCP_CACHE_DIR`: Custom directory for downloaded ZIP files
 - `WP_MCP_EXTRACT_DIR`: Custom directory for extracted plugin files
+- `WP_MCP_REPO_DIR`: Custom directory for downloaded source repositories
 
 ### Why System Directories?
 
