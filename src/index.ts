@@ -15,6 +15,7 @@ import * as path from 'path';
 import * as fs from 'fs/promises';
 import { createRequire } from 'module';
 import { assertValidSlug } from './validation.js';
+import { formatSecurityReport, reviewChanges, scanPlugin } from './security-review.js';
 
 /** Package version, reported to MCP clients during initialization */
 const { version: packageVersion } = createRequire(import.meta.url)('../package.json') as { version: string };
@@ -333,6 +334,35 @@ export class WordPressOrgMCPServer {
             },
             required: ['slug', 'from_version']
           }
+        },
+        {
+          name: 'security_review',
+          description: 'Heuristic security review of a WordPress.org plugin\'s PHP code. With from_version, only looks at lines changed between two releases and highlights removed nonce/capability checks, newly added risky calls (eval, unserialize, unprepared SQL, open endpoints, …) and likely hardening. Without from_version, scans the whole plugin. Findings are lines to check by hand, not confirmed vulnerabilities.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              slug: {
+                type: 'string',
+                description: 'Plugin slug'
+              },
+              from_version: {
+                type: 'string',
+                description: 'Older version to compare from (e.g., "1.6"). Omit to scan the whole plugin.'
+              },
+              to_version: {
+                type: 'string',
+                description: 'Version to review (default: "latest")',
+                default: 'latest'
+              },
+              format: {
+                type: 'string',
+                enum: ['summary', 'detailed'],
+                description: 'Output format: "summary" is a readable report, "detailed" returns every finding as JSON (default: "summary")',
+                default: 'summary'
+              }
+            },
+            required: ['slug']
+          }
         }
       ]
     }));
@@ -366,6 +396,8 @@ export class WordPressOrgMCPServer {
             return await this.handleGetPluginReadme(args);
           case 'compare_plugin_versions':
             return await this.handleComparePluginVersions(args);
+          case 'security_review':
+            return await this.handleSecurityReview(args);
           default:
             throw new McpError(ErrorCode.MethodNotFound, `Unknown tool: ${name}`);
         }
@@ -789,6 +821,57 @@ export class WordPressOrgMCPServer {
           text: format === 'summary'
             ? this.comparator.formatVersionSummary(comparison, from_version, to_version)
             : JSON.stringify(comparison, null, 2)
+        }
+      ]
+    };
+  }
+
+  /**
+   * Handle security_review tool requests.
+   * Reviews the lines changed between two releases, or the whole plugin when no
+   * from_version is given.
+   * @param args - Tool arguments containing slug, optional from_version, to_version and format
+   * @returns MCP response with a text report or JSON findings
+   * @throws McpError if a version cannot be downloaded or extracted
+   */
+  private async handleSecurityReview(args: any) {
+    const { slug, from_version, format = 'summary' } = args;
+    assertValidSlug(slug);
+    let { to_version = 'latest' } = args;
+
+    if (to_version === 'latest') {
+      const info = await this.api.getPluginInfo(slug);
+      if (!info) {
+        throw new McpError(ErrorCode.InvalidRequest, `Plugin not found: ${slug}`);
+      }
+      to_version = info.version;
+    }
+
+    if (from_version !== undefined && from_version === to_version) {
+      throw new McpError(ErrorCode.InvalidRequest, `from_version and to_version are both ${to_version}`);
+    }
+
+    let report;
+    let title;
+    if (from_version) {
+      const [fromRoot, toRoot] = await Promise.all([
+        this.extractVersion(slug, from_version),
+        this.extractVersion(slug, to_version)
+      ]);
+      report = await reviewChanges(fromRoot, toRoot);
+      title = `Security review of ${slug} ${from_version} → ${to_version}`;
+    } else {
+      report = await scanPlugin(await this.extractVersion(slug, to_version));
+      title = `Security review of ${slug} ${to_version}`;
+    }
+
+    return {
+      content: [
+        {
+          type: 'text' as const,
+          text: format === 'detailed'
+            ? JSON.stringify({ slug, from_version, to_version, ...report }, null, 2)
+            : formatSecurityReport(report, title)
         }
       ]
     };
