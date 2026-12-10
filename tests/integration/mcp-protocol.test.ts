@@ -27,7 +27,7 @@ describe('MCP Protocol Integration', () => {
       const client = testClient.getClient();
       const response = await listTools(client);
 
-      expect(response.tools).toHaveLength(11);
+      expect(response.tools).toHaveLength(12);
 
       const toolNames = response.tools.map(tool => tool.name);
       expect(toolNames).toEqual([
@@ -37,6 +37,7 @@ describe('MCP Protocol Integration', () => {
         'extract_plugin',
         'list_plugin_files',
         'read_plugin_file',
+        'search_plugin_code',
         'compare_plugins',
         'get_file_diff',
         'list_plugin_versions',
