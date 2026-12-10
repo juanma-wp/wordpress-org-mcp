@@ -502,4 +502,47 @@ describe('MCP Tool Functionality Integration', () => {
       ).rejects.toThrow(/Invalid regular expression/);
     }, getTimeout(30000));
   });
+
+  describe('security_review tool', () => {
+    test('should review the changes between an older version and the latest', async () => {
+      const client = testClient.getClient();
+
+      const versionsResponse = await callTool(client, 'list_plugin_versions', { slug: testPluginSlug }) as any;
+      const { versions, latest } = JSON.parse(versionsResponse.content[0].text);
+      const older = versions[versions.length - 1];
+
+      const response = await callTool(client, 'security_review', {
+        slug: testPluginSlug,
+        from_version: older
+      }) as any;
+
+      const text = response.content[0].text;
+      expect(text).toContain(`Security review of ${testPluginSlug} ${older} → ${latest}`);
+      expect(text).toMatch(/Changed PHP files: \d+/);
+      expect(text).toContain('## Protections removed');
+      expect(text).toContain('## High-risk code added');
+    }, getTimeout(60000));
+
+    test('should scan the whole plugin and return JSON in detailed format', async () => {
+      const client = testClient.getClient();
+
+      const response = await callTool(client, 'security_review', {
+        slug: testPluginSlug,
+        format: 'detailed'
+      }) as any;
+
+      const report = JSON.parse(response.content[0].text);
+      expect(report.mode).toBe('full');
+      expect(report.filesScanned).toBeGreaterThan(0);
+      expect(Array.isArray(report.findings)).toBe(true);
+    }, getTimeout(60000));
+
+    test('should reject reviewing a version against itself', async () => {
+      const client = testClient.getClient();
+
+      await expect(
+        callTool(client, 'security_review', { slug: testPluginSlug, from_version: '1.6', to_version: '1.6' })
+      ).rejects.toThrow();
+    }, getTimeout(15000));
+  });
 });

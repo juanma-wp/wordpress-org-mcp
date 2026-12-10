@@ -26,6 +26,7 @@ See [CHANGELOG.md](https://github.com/juanma-wp/wordpress-org-mcp/blob/main/CHAN
 - **Generate detailed diffs** between plugin versions
 - **Browse plugin file structures**
 - **Search plugin code** for text or regular expressions (hooks, functions, risky calls)
+- **Security review** of a release: removed nonce/capability checks, newly added risky calls, likely hardening
 - **List released versions** and **compare two releases** of a plugin
 - **Read readme sections** (description, FAQ, changelog) as plain text
 
@@ -172,6 +173,29 @@ What changed in hello-dolly since 1.6?
 - from_version: "1.6"
 ```
 
+### `security_review`
+Heuristic security review of a plugin's PHP code. With `from_version`, only the lines changed between two releases are checked, so you can see what an update does before installing it. Without it, the whole plugin is scanned. Findings are lines worth checking by hand, not confirmed vulnerabilities.
+
+**Parameters:**
+- `slug` (string): Plugin slug
+- `from_version` (string, optional): Older version to compare from; omit to scan the whole plugin
+- `to_version` (string, optional): Version to review (default: "latest")
+- `format` (string, optional): "summary" (readable report) or "detailed" (every finding as JSON) (default: "summary")
+
+**What it looks for:**
+- **Protections:** nonce checks (`wp_verify_nonce`, `check_ajax_referer`, `check_admin_referer`), capability checks (`current_user_can`, …), sanitization and escaping (`sanitize_*`, `esc_*`, `absint`, `wp_kses*`, `$wpdb->prepare`)
+- **High risk:** code execution (`eval`, `exec`, `system`, …), `unserialize`, `$wpdb` queries without `prepare()` on the same line, REST routes with `'permission_callback' => '__return_true'`, `wp_ajax_nopriv_` actions, request data printed directly, login or role changes
+- **Other sensitive code:** AJAX/REST endpoints, request data (`$_GET`, `$_POST`, …), file writes and uploads, remote requests, includes of variable paths, `maybe_unserialize`, `call_user_func` on variables, `base64_decode` and similar, settings writes
+
+When comparing versions, the report lists, in this order: protections removed, high-risk code added, sanitization removed, other sensitive code added, and likely hardening (protections added or risky code removed). A call that was only moved, or whose line changed around it, is not reported.
+
+**Example:**
+```
+Is it safe to update contact-form-7 from 6.2.4? Review what changed.
+- slug: "contact-form-7"
+- from_version: "6.2.4"
+```
+
 ## Example Workflow
 
 1. **Search for similar plugins:**
@@ -202,6 +226,11 @@ What changed in hello-dolly since 1.6?
 6. **Find how a plugin does something:**
    ```
    Search "jwt-authentication-for-wp-rest-api" for where it registers REST routes
+   ```
+
+7. **Check an update before installing it:**
+   ```
+   Run a security review of "jwt-authentication-for-wp-rest-api" from the version I have installed to the latest
    ```
 
 ## Plugin Storage Locations
