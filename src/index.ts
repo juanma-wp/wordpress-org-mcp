@@ -12,6 +12,7 @@ import { WordPressOrgAPI } from './wordpress-api.js';
 import { PluginExtractor } from './plugin-extractor.js';
 import { PluginComparator } from './plugin-comparator.js';
 import * as path from 'path';
+import { assertValidSlug } from './validation.js';
 
 /**
  * WordPress.org MCP (Model Context Protocol) Server
@@ -368,6 +369,7 @@ export class WordPressOrgMCPServer {
    */
   private async handleListPluginFiles(args: any) {
     const { slug, extension } = args;
+    assertValidSlug(slug);
     const extractPath = path.join(this.extractor.extractDir, slug);
     const extracted = { slug, extractPath, files: [] };
 
@@ -391,6 +393,7 @@ export class WordPressOrgMCPServer {
    */
   private async handleReadPluginFile(args: any) {
     const { slug, file_path } = args;
+    assertValidSlug(slug);
     const extractPath = path.join(this.extractor.extractDir, slug);
     const extracted = { slug, extractPath, files: [] };
 
@@ -430,7 +433,8 @@ export class WordPressOrgMCPServer {
       throw new McpError(ErrorCode.InternalError, `Failed to extract plugin: ${wp_org_slug}`);
     }
 
-    const comparison = await this.comparator.comparePlugins(local_path, extracted.extractPath);
+    const remoteRoot = await this.extractor.getPluginRoot(extracted);
+    const comparison = await this.comparator.comparePlugins(local_path, remoteRoot);
 
     if (format === 'summary') {
       return {
@@ -474,7 +478,8 @@ export class WordPressOrgMCPServer {
       throw new McpError(ErrorCode.InternalError, `Failed to extract plugin: ${wp_org_slug}`);
     }
 
-    const comparison = await this.comparator.comparePlugins(local_path, extracted.extractPath);
+    const remoteRoot = await this.extractor.getPluginRoot(extracted);
+    const comparison = await this.comparator.comparePlugins(local_path, remoteRoot);
     const fileComparison = comparison.files.find(f => f.file === file_path);
 
     if (!fileComparison) {
@@ -502,6 +507,3 @@ export class WordPressOrgMCPServer {
     console.error('WordPress.org MCP server running on stdio');
   }
 }
-
-const server = new WordPressOrgMCPServer();
-server.run().catch(console.error);

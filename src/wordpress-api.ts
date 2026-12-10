@@ -4,6 +4,7 @@ import * as path from 'path';
 import { createWriteStream } from 'fs';
 import { pipeline } from 'stream/promises';
 import { SystemPaths } from './system-paths.js';
+import { assertValidSlug, assertValidVersion } from './validation.js';
 
 /**
  * WordPress plugin information structure as returned by the WordPress.org API.
@@ -40,6 +41,8 @@ export interface PluginInfo {
 export class WordPressOrgAPI {
   /** Base URL for WordPress.org plugin API */
   private readonly baseUrl = 'https://api.wordpress.org/plugins/info/1.0/';
+  /** URL for the plugin search API (query_plugins is only served by info/1.2) */
+  private readonly searchUrl = 'https://api.wordpress.org/plugins/info/1.2/';
   /** Base URL for plugin downloads */
   private readonly downloadBaseUrl = 'https://downloads.wordpress.org/plugin/';
   /** Directory path where downloaded plugin files are cached */
@@ -69,8 +72,11 @@ export class WordPressOrgAPI {
    * Fetch detailed information about a specific plugin from WordPress.org.
    * @param slug - The plugin slug (URL-friendly identifier)
    * @returns Plugin information object or null if plugin not found
+   * @throws Error if the slug is not a valid WordPress.org slug
    */
   async getPluginInfo(slug: string): Promise<PluginInfo | null> {
+    assertValidSlug(slug);
+
     try {
       const response = await fetch(`${this.baseUrl}${slug}.json`);
       if (!response.ok) {
@@ -102,8 +108,11 @@ export class WordPressOrgAPI {
    * @param slug - The plugin slug to download
    * @param version - Plugin version to download (default: 'latest')
    * @returns Path to the downloaded ZIP file, or null if download failed
+   * @throws Error if the slug or version is not safe to use in a URL or file name
    */
   async downloadPlugin(slug: string, version = 'latest'): Promise<string | null> {
+    assertValidSlug(slug);
+    assertValidVersion(version);
     await this.ensureCacheDir();
 
     const fileName = version === 'latest' ? `${slug}.zip` : `${slug}.${version}.zip`;
@@ -149,13 +158,12 @@ export class WordPressOrgAPI {
    */
   async searchPlugins(query: string, limit = 10): Promise<PluginInfo[]> {
     try {
-      const response = await fetch(`${this.baseUrl}query-plugins/`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: `action=query_plugins&request[search]=${encodeURIComponent(query)}&request[per_page]=${limit}`
+      const params = new URLSearchParams({
+        action: 'query_plugins',
+        'request[search]': query,
+        'request[per_page]': String(limit)
       });
+      const response = await fetch(`${this.searchUrl}?${params}`);
 
       if (!response.ok) {
         return [];

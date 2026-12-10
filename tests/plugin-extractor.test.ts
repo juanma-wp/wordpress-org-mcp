@@ -10,8 +10,8 @@ jest.doMock('yauzl', () => mockYauzl);
 
 describe('PluginExtractor', () => {
   let extractor: PluginExtractor;
-  const testExtractDir = path.join(process.cwd(), 'test-extracted');
-  const testFixturesDir = path.join(process.cwd(), 'test-fixtures');
+  const testExtractDir = path.join(process.cwd(), 'test-extracted-extractor');
+  const testFixturesDir = path.join(process.cwd(), 'test-fixtures-extractor');
 
   beforeEach(() => {
     extractor = new PluginExtractor(testExtractDir);
@@ -197,6 +197,54 @@ describe('PluginExtractor', () => {
       const defaultExtractor = new PluginExtractor();
       expect(defaultExtractor.extractDir).toBeDefined();
       expect(typeof defaultExtractor.extractDir).toBe('string');
+    });
+  });
+
+  describe('security', () => {
+    it('should not read files outside the plugin directory', async () => {
+      const extractPath = path.join(testFixturesDir, 'test-plugin');
+      await fs.mkdir(extractPath, { recursive: true });
+      await fs.writeFile(path.join(testFixturesDir, 'secret.txt'), 'secret');
+
+      const content = await extractor.readPluginFile(
+        { slug: 'test-plugin', extractPath, files: [] },
+        '../secret.txt'
+      );
+
+      expect(content).toBeNull();
+    });
+
+    it('should reject unsafe slugs before touching the filesystem', async () => {
+      const outside = path.join(testFixturesDir, 'keep-me');
+      await fs.mkdir(outside, { recursive: true });
+
+      await expect(extractor.extractPlugin('/path/to/test.zip', '../test-fixtures-extractor/keep-me'))
+        .rejects.toThrow('Invalid plugin slug');
+
+      const stats = await fs.stat(outside);
+      expect(stats.isDirectory()).toBe(true);
+    });
+  });
+
+  describe('getPluginRoot', () => {
+    it('should return the nested slug folder used by WordPress.org ZIPs', async () => {
+      const extractPath = path.join(testFixturesDir, 'hello-dolly');
+      await fs.mkdir(path.join(extractPath, 'hello-dolly'), { recursive: true });
+      await fs.writeFile(path.join(extractPath, 'hello-dolly', 'hello.php'), '<?php');
+
+      const root = await extractor.getPluginRoot({ slug: 'hello-dolly', extractPath, files: [] });
+
+      expect(root).toBe(path.join(extractPath, 'hello-dolly'));
+    });
+
+    it('should fall back to the extraction path when there is no nested folder', async () => {
+      const extractPath = path.join(testFixturesDir, 'flat-plugin');
+      await fs.mkdir(extractPath, { recursive: true });
+      await fs.writeFile(path.join(extractPath, 'plugin.php'), '<?php');
+
+      const root = await extractor.getPluginRoot({ slug: 'flat-plugin', extractPath, files: [] });
+
+      expect(root).toBe(extractPath);
     });
   });
 });
