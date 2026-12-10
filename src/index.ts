@@ -31,6 +31,7 @@ const { version: packageVersion } = createRequire(import.meta.url)('../package.j
  * - Extract and analyze plugin contents
  * - Compare local plugins with WordPress.org versions
  * - Generate file-level diffs
+ * - List released versions, read readme sections and compare two released versions
  */
 export class WordPressOrgMCPServer {
   /** The MCP server instance for handling protocol communication */
@@ -229,6 +230,67 @@ export class WordPressOrgMCPServer {
             },
             required: ['local_path', 'wp_org_slug', 'file_path']
           }
+        },
+        {
+          name: 'list_plugin_versions',
+          description: 'List the released versions of a WordPress.org plugin, newest first',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              slug: {
+                type: 'string',
+                description: 'Plugin slug'
+              }
+            },
+            required: ['slug']
+          }
+        },
+        {
+          name: 'get_plugin_readme',
+          description: 'Get the readme of a WordPress.org plugin (description, installation, FAQ, changelog, ...) as plain text',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              slug: {
+                type: 'string',
+                description: 'Plugin slug'
+              },
+              section: {
+                type: 'string',
+                description: 'Only return this section (e.g., "changelog", "faq"). Returns all sections if omitted.'
+              }
+            },
+            required: ['slug']
+          }
+        },
+        {
+          name: 'compare_plugin_versions',
+          description: 'Compare two released versions of a WordPress.org plugin',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              slug: {
+                type: 'string',
+                description: 'Plugin slug'
+              },
+              from_version: {
+                type: 'string',
+                description: 'Older version (e.g., "1.6")'
+              },
+              to_version: {
+                type: 'string',
+                description: 'Newer version (default: "latest")',
+                default: 'latest'
+              },
+              format: {
+                type: 'string',
+                enum: ['summary', 'detailed'],
+                description: 'Output format: "summary" lists changed files, "detailed" includes diffs as JSON (default: "summary")',
+                default: 'summary'
+              }
+            },
+            required: ['slug', 'from_version']
+          }
         }
       ]
     }));
@@ -254,6 +316,12 @@ export class WordPressOrgMCPServer {
             return await this.handleComparePlugins(args);
           case 'get_file_diff':
             return await this.handleGetFileDiff(args);
+          case 'list_plugin_versions':
+            return await this.handleListPluginVersions(args);
+          case 'get_plugin_readme':
+            return await this.handleGetPluginReadme(args);
+          case 'compare_plugin_versions':
+            return await this.handleComparePluginVersions(args);
           default:
             throw new McpError(ErrorCode.MethodNotFound, `Unknown tool: ${name}`);
         }
@@ -498,6 +566,135 @@ export class WordPressOrgMCPServer {
       ]
     };
   }
+  /**
+   * Handle list_plugin_versions tool requests.
+   * @param args - Tool arguments containing plugin slug
+   * @returns MCP response with the latest version and all released versions
+   * @throws McpError if plugin is not found
+   */
+  private async handleListPluginVersions(args: any) {
+    const { slug } = args;
+    const versions = await this.api.getPluginVersions(slug);
+
+    if (!versions) {
+      throw new McpError(ErrorCode.InvalidRequest, `Plugin not found: ${slug}`);
+    }
+
+    return {
+      content: [
+        {
+          type: 'text' as const,
+          text: JSON.stringify(versions, null, 2)
+        }
+      ]
+    };
+  }
+
+  /**
+   * Handle get_plugin_readme tool requests.
+   * @param args - Tool arguments containing plugin slug and optional section name
+   * @returns MCP response with the requested readme section(s) as plain text
+   * @throws McpError if plugin or section is not found
+   */
+  private async handleGetPluginReadme(args: any) {
+    const { slug, section } = args;
+    const sections = await this.api.getPluginReadme(slug);
+
+    if (!sections) {
+      throw new McpError(ErrorCode.InvalidRequest, `Plugin not found: ${slug}`);
+    }
+
+    let text: string;
+    if (section) {
+      if (!(section in sections)) {
+        throw new McpError(
+          ErrorCode.InvalidRequest,
+          `Section not found: ${section}. Available sections: ${Object.keys(sections).join(', ')}`
+        );
+      }
+      text = sections[section];
+    } else {
+      text = Object.entries(sections)
+        .map(([name, content]) => `## ${name}\n\n${content}`)
+        .join('\n\n');
+    }
+
+    return {
+      content: [
+        {
+          type: 'text' as const,
+          text
+        }
+      ]
+    };
+  }
+
+  /**
+   * Handle compare_plugin_versions tool requests.
+   * Downloads and extracts two released versions side by side and compares them.
+   * @param args - Tool arguments containing slug, from_version, optional to_version and format
+   * @returns MCP response with comparison results (summary or detailed JSON)
+   * @throws McpError if a version cannot be downloaded or extracted
+   */
+  private async handleComparePluginVersions(args: any) {
+    const { slug, from_version, format = 'summary' } = args;
+    let { to_version = 'latest' } = args;
+
+    if (to_version === 'latest') {
+      const info = await this.api.getPluginInfo(slug);
+      if (!info) {
+        throw new McpError(ErrorCode.InvalidRequest, `Plugin not found: ${slug}`);
+      }
+      to_version = info.version;
+    }
+
+    if (from_version === to_version) {
+      throw new McpError(ErrorCode.InvalidRequest, `from_version and to_version are both ${to_version}`);
+    }
+
+    const [fromRoot, toRoot] = await Promise.all([
+      this.extractVersion(slug, from_version),
+      this.extractVersion(slug, to_version)
+    ]);
+
+    const comparison = await this.comparator.comparePlugins(toRoot, fromRoot, {
+      local: to_version,
+      remote: from_version
+    });
+
+    return {
+      content: [
+        {
+          type: 'text' as const,
+          text: format === 'summary'
+            ? this.comparator.formatVersionSummary(comparison, from_version, to_version)
+            : JSON.stringify(comparison, null, 2)
+        }
+      ]
+    };
+  }
+
+  /**
+   * Download and extract a specific plugin version into its own directory.
+   * @param slug - Plugin slug
+   * @param version - Exact version to extract
+   * @returns Path to the plugin's root directory
+   * @throws McpError if the version cannot be downloaded or extracted
+   */
+  private async extractVersion(slug: string, version: string): Promise<string> {
+    const zipPath = await this.api.downloadPlugin(slug, version);
+    if (!zipPath) {
+      throw new McpError(ErrorCode.InvalidRequest, `Failed to download ${slug} version ${version}`);
+    }
+
+    const extracted = await this.extractor.extractPlugin(zipPath, slug, version);
+    if (!extracted) {
+      throw new McpError(ErrorCode.InternalError, `Failed to extract ${slug} version ${version}`);
+    }
+
+    return this.extractor.getPluginRoot(extracted);
+  }
+
 
   /**
    * Start the MCP server and listen for incoming requests on stdio.

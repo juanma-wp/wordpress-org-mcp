@@ -4,7 +4,7 @@ import * as path from 'path';
 import { createWriteStream } from 'fs';
 import { pipeline } from 'stream/promises';
 import { SystemPaths } from './system-paths.js';
-import { assertValidSlug, resolveWithin } from './validation.js';
+import { assertValidSlug, assertValidVersion, resolveWithin } from './validation.js';
 
 /**
  * Represents a plugin that has been extracted from a ZIP file.
@@ -52,15 +52,20 @@ export class PluginExtractor {
    * Cleans up any existing extraction before extracting the new version.
    * @param zipPath - Absolute path to the ZIP file to extract
    * @param slug - Plugin slug identifier for naming the extraction directory
+   * @param version - Optional version; when given, extracts to "<slug>@<version>" so several
+   *                  versions of the same plugin can be extracted side by side
    * @returns ExtractedPlugin object with extraction details, or null if extraction fails
    * @throws Error if the slug is invalid, the ZIP cannot be opened, an entry escapes the
    *         extraction directory, or extraction fails
    */
-  async extractPlugin(zipPath: string, slug: string): Promise<ExtractedPlugin | null> {
+  async extractPlugin(zipPath: string, slug: string, version?: string): Promise<ExtractedPlugin | null> {
     assertValidSlug(slug);
+    if (version !== undefined) {
+      assertValidVersion(version);
+    }
     await this.ensureExtractDir();
 
-    const extractPath = path.join(this.extractDir, slug);
+    const extractPath = path.join(this.extractDir, version ? `${slug}@${version}` : slug);
 
     // Clean up existing extraction
     try {

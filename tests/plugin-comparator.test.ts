@@ -192,6 +192,19 @@ describe('PluginComparator', () => {
       expect(comparison.summary.total).toBe(1);
       expect(comparison.summary.localOnly).toBe(0);
     });
+    it('should use custom labels in diff headers', async () => {
+      const localPath = path.join(testFixturesDir, 'local');
+      const remotePath = path.join(testFixturesDir, 'remote');
+      await fs.mkdir(localPath, { recursive: true });
+      await fs.mkdir(remotePath, { recursive: true });
+      await fs.writeFile(path.join(localPath, 'main.php'), 'new\n');
+      await fs.writeFile(path.join(remotePath, 'main.php'), 'old\n');
+
+      const comparison = await comparator.comparePlugins(localPath, remotePath, { local: '1.1', remote: '1.0' });
+
+      expect(comparison.files[0].diff).toContain('--- main.php\t1.0');
+      expect(comparison.files[0].diff).toContain('+++ main.php\t1.1');
+    });
   });
 
   describe('compareFile', () => {

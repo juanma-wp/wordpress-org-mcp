@@ -60,6 +60,64 @@ describe('WordPressOrgAPI', () => {
     });
   });
 
+  describe('getPluginVersions', () => {
+    it('should list released versions newest first, without trunk', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          slug: 'hello-dolly',
+          version: '1.10.0',
+          versions: {
+            '1.5': 'https://downloads.wordpress.org/plugin/hello-dolly.1.5.zip',
+            '1.10.0': 'https://downloads.wordpress.org/plugin/hello-dolly.1.10.0.zip',
+            '1.9': 'https://downloads.wordpress.org/plugin/hello-dolly.1.9.zip',
+            trunk: 'https://downloads.wordpress.org/plugin/hello-dolly.zip'
+          }
+        })
+      });
+
+      const result = await api.getPluginVersions('hello-dolly');
+
+      expect(result).toEqual({ slug: 'hello-dolly', latest: '1.10.0', versions: ['1.10.0', '1.9', '1.5'] });
+    });
+
+    it('should return null when the plugin does not exist', async () => {
+      mockFetch.mockResolvedValue({ ok: false });
+      expect(await api.getPluginVersions('missing-plugin')).toBeNull();
+    });
+
+    it('should reject unsafe slugs', async () => {
+      await expect(api.getPluginVersions('../x')).rejects.toThrow('Invalid plugin slug');
+    });
+  });
+
+  describe('getPluginReadme', () => {
+    it('should return readme sections as plain text', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          slug: 'hello-dolly',
+          sections: {
+            description: '<p>Hello &amp; welcome</p>',
+            changelog: '<h4>1.7.2</h4>\n<p><em>Release Date &#8211; 1 May</em></p>\n<ul>\n<li>Fix &quot;lyrics&quot;</li>\n<li>Don&#039;t &#x2014; break</li>\n</ul>'
+          }
+        })
+      });
+
+      const sections = await api.getPluginReadme('hello-dolly');
+
+      expect(sections).toEqual({
+        description: 'Hello & welcome',
+        changelog: '1.7.2\n\nRelease Date \u2013 1 May\n\n- Fix "lyrics"\n- Don\'t \u2014 break'
+      });
+    });
+
+    it('should return null when the plugin does not exist', async () => {
+      mockFetch.mockResolvedValue({ ok: false });
+      expect(await api.getPluginReadme('missing-plugin')).toBeNull();
+    });
+  });
+
   describe('downloadPlugin', () => {
     const cacheDir = path.join(process.cwd(), 'test-cache-api');
     let cachedApi: WordPressOrgAPI;

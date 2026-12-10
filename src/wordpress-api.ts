@@ -34,6 +34,18 @@ export interface PluginInfo {
 }
 
 /**
+ * Released versions of a plugin, as listed by the WordPress.org API.
+ */
+export interface PluginVersions {
+  /** URL-friendly slug identifier */
+  slug: string;
+  /** Current stable version */
+  latest: string;
+  /** Released versions, newest first ("trunk" excluded) */
+  versions: string[];
+}
+
+/**
  * WordPress.org API client for plugin operations.
  * Provides methods to search, fetch info, and download plugins from the WordPress.org repository.
  * Includes local caching to avoid redundant downloads and API calls.
@@ -75,6 +87,70 @@ export class WordPressOrgAPI {
    * @throws Error if the slug is not a valid WordPress.org slug
    */
   async getPluginInfo(slug: string): Promise<PluginInfo | null> {
+    const data = await this.fetchPluginData(slug);
+    if (!data) {
+      return null;
+    }
+
+    return {
+      name: data.name,
+      slug: data.slug,
+      version: data.version,
+      download_link: data.download_link,
+      short_description: data.short_description,
+      author: data.author,
+      homepage: data.homepage,
+      requires: data.requires,
+      tested: data.tested,
+      requires_php: data.requires_php
+    };
+  }
+
+  /**
+   * List the released versions of a plugin.
+   * @param slug - The plugin slug
+   * @returns Versions sorted newest first, or null if the plugin is not found
+   * @throws Error if the slug is not a valid WordPress.org slug
+   */
+  async getPluginVersions(slug: string): Promise<PluginVersions | null> {
+    const data = await this.fetchPluginData(slug);
+    if (!data) {
+      return null;
+    }
+
+    const versions = Object.keys(data.versions || {})
+      .filter(version => version !== 'trunk')
+      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+
+    return { slug: data.slug, latest: data.version, versions };
+  }
+
+  /**
+   * Get the readme sections of a plugin (description, installation, faq, changelog, ...) as plain text.
+   * @param slug - The plugin slug
+   * @returns Map of section name to text, or null if the plugin is not found
+   * @throws Error if the slug is not a valid WordPress.org slug
+   */
+  async getPluginReadme(slug: string): Promise<Record<string, string> | null> {
+    const data = await this.fetchPluginData(slug);
+    if (!data) {
+      return null;
+    }
+
+    const sections: Record<string, string> = {};
+    for (const [name, html] of Object.entries(data.sections || {})) {
+      sections[name] = htmlToText(String(html));
+    }
+    return sections;
+  }
+
+  /**
+   * Fetch the raw plugin_information response for a plugin.
+   * @param slug - The plugin slug
+   * @returns Parsed JSON, or null if the plugin is not found or the request fails
+   * @throws Error if the slug is not a valid WordPress.org slug
+   */
+  private async fetchPluginData(slug: string): Promise<any | null> {
     assertValidSlug(slug);
 
     try {
@@ -82,20 +158,9 @@ export class WordPressOrgAPI {
       if (!response.ok) {
         return null;
       }
-
       const data = await response.json() as any;
-      return {
-        name: data.name,
-        slug: data.slug,
-        version: data.version,
-        download_link: data.download_link,
-        short_description: data.short_description,
-        author: data.author,
-        homepage: data.homepage,
-        requires: data.requires,
-        tested: data.tested,
-        requires_php: data.requires_php
-      };
+      // The API answers unknown slugs with 200 and an error payload
+      return data && !data.error ? data : null;
     } catch (error) {
       console.error(`Error fetching plugin info for ${slug}:`, error);
       return null;
@@ -203,4 +268,27 @@ export class WordPressOrgAPI {
       return [];
     }
   }
+}
+/**
+ * Convert the small HTML subset used in WordPress.org readme sections to plain text.
+ * @param html - Section HTML
+ * @returns Plain text with list items as "- " lines
+ */
+function htmlToText(html: string): string {
+  return html
+    .replace(/<li[^>]*>/gi, '- ')
+    .replace(/<\/(p|h[1-6]|ul|ol|pre|blockquote)>/gi, '\n\n')
+    .replace(/<\/li>\s*/gi, '\n')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&quot;/g, '"')
+    .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, code) => String.fromCodePoint(parseInt(code, 16)))
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }

@@ -16,6 +16,8 @@ A Model Context Protocol (MCP) server that enables Claude Code to analyze, downl
 - **Compare local plugins** with WordPress.org versions
 - **Generate detailed diffs** between plugin versions
 - **Browse plugin file structures**
+- **List released versions** and **compare two releases** of a plugin
+- **Read readme sections** (description, FAQ, changelog) as plain text
 
 ## Installation & Setup
 
@@ -102,6 +104,35 @@ Get detailed diff for a specific file.
 - `local_path` (string): Path to local plugin
 - `wp_org_slug` (string): WordPress.org plugin slug
 - `file_path` (string): Relative path to file
+
+### `list_plugin_versions`
+List the released versions of a plugin, newest first.
+
+**Parameters:**
+- `slug` (string): Plugin slug
+
+### `get_plugin_readme`
+Get the plugin readme as plain text.
+
+**Parameters:**
+- `slug` (string): Plugin slug
+- `section` (string, optional): Only return this section, e.g. "changelog" or "faq"
+
+### `compare_plugin_versions`
+Compare two released versions of a plugin from WordPress.org.
+
+**Parameters:**
+- `slug` (string): Plugin slug
+- `from_version` (string): Older version
+- `to_version` (string, optional): Newer version (default: "latest")
+- `format` (string, optional): "summary" or "detailed" (default: "summary")
+
+**Example:**
+```
+What changed in hello-dolly since 1.6?
+- slug: "hello-dolly"
+- from_version: "1.6"
+```
 
 ## Example Workflow
 
