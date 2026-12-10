@@ -105,6 +105,8 @@ export class WordPressOrgAPI {
   /**
    * Download a plugin ZIP file from WordPress.org.
    * Uses local caching to avoid redundant downloads of the same plugin version.
+   * "latest" is resolved to the current version number first, so a new release
+   * is downloaded instead of reusing an older cached ZIP.
    * @param slug - The plugin slug to download
    * @param version - Plugin version to download (default: 'latest')
    * @returns Path to the downloaded ZIP file, or null if download failed
@@ -115,7 +117,19 @@ export class WordPressOrgAPI {
     assertValidVersion(version);
     await this.ensureCacheDir();
 
-    const fileName = version === 'latest' ? `${slug}.zip` : `${slug}.${version}.zip`;
+    let fileName = version === 'latest' ? `${slug}.zip` : `${slug}.${version}.zip`;
+    let downloadUrl = `${this.downloadBaseUrl}${fileName}`;
+
+    if (version === 'latest') {
+      const info = await this.getPluginInfo(slug);
+      // If the version can't be resolved (offline, API error), fall back to the unversioned ZIP
+      if (info?.version) {
+        assertValidVersion(info.version);
+        fileName = `${slug}.${info.version}.zip`;
+        downloadUrl = info.download_link || `${this.downloadBaseUrl}${fileName}`;
+      }
+    }
+
     const filePath = path.join(this.cacheDir, fileName);
 
     // Check if already cached
@@ -126,11 +140,11 @@ export class WordPressOrgAPI {
       // File doesn't exist, download it
     }
 
-    try {
-      const downloadUrl = version === 'latest'
-        ? `${this.downloadBaseUrl}${slug}.zip`
-        : `${this.downloadBaseUrl}${slug}.${version}.zip`;
+    // Write to a temporary file and rename it when complete, so an interrupted
+    // download never leaves a truncated ZIP in the cache
+    const tempPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
 
+    try {
       const response = await fetch(downloadUrl);
       if (!response.ok) {
         return null;
@@ -140,11 +154,13 @@ export class WordPressOrgAPI {
         throw new Error('No response body');
       }
 
-      const fileStream = createWriteStream(filePath);
+      const fileStream = createWriteStream(tempPath);
       await pipeline(response.body, fileStream);
+      await fs.rename(tempPath, filePath);
 
       return filePath;
     } catch (error) {
+      await fs.rm(tempPath, { force: true });
       console.error(`Error downloading plugin ${slug}:`, error);
       return null;
     }

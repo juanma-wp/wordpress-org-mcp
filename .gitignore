@@ -22,7 +22,7 @@ coverage/
 # Cache directories
 wp-plugins-cache/
 wp-plugins-extracted/
-test-cache/
+test-cache*/
 test-extracted*/
 test-fixtures*/
 
