@@ -1,19 +1,24 @@
 {
   "name": "wordpress-org-mcp-server",
-  "version": "1.0.5",
+  "version": "1.1.1",
   "description": "MCP server for WordPress.org plugin analysis and comparison",
   "main": "dist/index.js",
   "bin": {
     "wordpress-org-mcp-server": "dist/cli.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
+  "engines": {
+    "node": ">=18"
+  },
   "type": "module",
   "scripts": {
     "build": "tsc",
+    "prepublishOnly": "npm run build && npm test",
     "dev": "tsc --watch",
-    "start": "node dist/index.js",
+    "start": "node dist/cli.js",
     "lint": "echo 'No linting configured'",
     "test": "npm run test:unit",
     "test:unit": "jest tests --testPathIgnorePatterns=tests/integration",
@@ -23,7 +28,7 @@
     "test:coverage": "jest --coverage tests --testPathIgnorePatterns=tests/integration"
   },
   "keywords": ["mcp", "wordpress", "plugin", "analysis"],
-  "author": "Your Name",
+  "author": "JuanMa Garrido (https://github.com/juanma-wp)",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -34,10 +39,10 @@
     "url": "https://github.com/juanma-wp/wordpress-org-mcp/issues"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^0.5.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "node-fetch": "^3.3.2",
-    "yauzl": "^3.0.0",
-    "diff": "^5.1.0"
+    "yauzl": "^3.4.0",
+    "diff": "^5.2.2"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

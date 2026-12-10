@@ -118,7 +118,8 @@ describe('MCP Tool Functionality Integration', () => {
       }) as any;
 
       expect(response.content[0].text).toContain('Plugin downloaded to:');
-      expect(response.content[0].text).toContain(`${testPluginSlug}.zip`);
+      // "latest" is cached under the resolved version, e.g. hello-dolly.1.7.2.zip
+      expect(response.content[0].text).toMatch(new RegExp(`${testPluginSlug}\\.[0-9.]+\\.zip`));
     }, getTimeout(30000));
 
     test('should handle version parameter', async () => {
@@ -352,6 +353,220 @@ describe('MCP Tool Functionality Integration', () => {
           file_path: 'non-existent-file.php'
         })
       ).rejects.toThrow();
+    }, getTimeout(15000));
+  });
+
+  describe('list_plugin_versions tool', () => {
+    test('should list released versions with the latest first', async () => {
+      const client = testClient.getClient();
+
+      const response = await retry(async () => {
+        return await callTool(client, 'list_plugin_versions', { slug: testPluginSlug });
+      }) as any;
+
+      const result = JSON.parse(response.content[0].text);
+      expect(result.slug).toBe(testPluginSlug);
+      expect(result.versions.length).toBeGreaterThan(1);
+      expect(result.versions[0]).toBe(result.latest);
+      expect(result.versions).not.toContain('trunk');
+    }, getTimeout(15000));
+
+    test('should fail for a non-existent plugin', async () => {
+      const client = testClient.getClient();
+
+      await expect(
+        callTool(client, 'list_plugin_versions', { slug: 'non-existent-plugin-xyz-123' })
+      ).rejects.toThrow();
+    }, getTimeout(15000));
+  });
+
+  describe('get_plugin_readme tool', () => {
+    test('should return all sections as plain text', async () => {
+      const client = testClient.getClient();
+
+      const response = await retry(async () => {
+        return await callTool(client, 'get_plugin_readme', { slug: testPluginSlug });
+      }) as any;
+
+      const text = response.content[0].text;
+      expect(text).toContain('## description');
+      expect(text).not.toMatch(/<p>/);
+    }, getTimeout(15000));
+
+    test('should fail for an unknown section and list the available ones', async () => {
+      const client = testClient.getClient();
+
+      await expect(
+        callTool(client, 'get_plugin_readme', { slug: testPluginSlug, section: 'no-such-section' })
+      ).rejects.toThrow(/Available sections/);
+    }, getTimeout(15000));
+  });
+
+  describe('compare_plugin_versions tool', () => {
+    test('should compare an older version with the latest', async () => {
+      const client = testClient.getClient();
+
+      const versionsResponse = await callTool(client, 'list_plugin_versions', { slug: testPluginSlug }) as any;
+      const { versions, latest } = JSON.parse(versionsResponse.content[0].text);
+      const older = versions[versions.length - 1];
+
+      const response = await callTool(client, 'compare_plugin_versions', {
+        slug: testPluginSlug,
+        from_version: older
+      }) as any;
+
+      const text = response.content[0].text;
+      expect(text).toContain(`Changes from ${older} to ${latest}`);
+      expect(text).toMatch(/Changed:\s+\d+ files/);
+    }, getTimeout(60000));
+
+    test('should return diffs labelled with both versions in detailed format', async () => {
+      const client = testClient.getClient();
+
+      const versionsResponse = await callTool(client, 'list_plugin_versions', { slug: testPluginSlug }) as any;
+      const { versions } = JSON.parse(versionsResponse.content[0].text);
+
+      const response = await callTool(client, 'compare_plugin_versions', {
+        slug: testPluginSlug,
+        from_version: versions[1],
+        to_version: versions[0],
+        format: 'detailed'
+      }) as any;
+
+      const comparison = JSON.parse(response.content[0].text);
+      expect(Array.isArray(comparison.files)).toBe(true);
+      comparison.files.filter((f: any) => f.diff).forEach((f: any) => {
+        expect(f.diff).toContain(`\t${versions[1]}`);
+        expect(f.diff).toContain(`\t${versions[0]}`);
+      });
+    }, getTimeout(60000));
+
+    test('should reject comparing a version with itself', async () => {
+      const client = testClient.getClient();
+
+      await expect(
+        callTool(client, 'compare_plugin_versions', {
+          slug: testPluginSlug,
+          from_version: '1.6',
+          to_version: '1.6'
+        })
+      ).rejects.toThrow();
+    }, getTimeout(15000));
+  });
+
+  describe('search_plugin_code tool', () => {
+    test('should find a WordPress hook in the plugin code', async () => {
+      const client = testClient.getClient();
+
+      const response = await callTool(client, 'search_plugin_code', {
+        slug: testPluginSlug,
+        pattern: 'add_action'
+      }) as any;
+
+      const text = response.content[0].text;
+      expect(text).toMatch(/^\d+ matches in \d+ files/);
+      expect(text).toMatch(/hello\.php:\d+: .*add_action/);
+    }, getTimeout(30000));
+
+    test('should search a specific version with a regular expression', async () => {
+      const client = testClient.getClient();
+
+      const response = await callTool(client, 'search_plugin_code', {
+        slug: testPluginSlug,
+        version: '1.6',
+        pattern: 'function\\s+hello_dolly',
+        regex: true
+      }) as any;
+
+      const text = response.content[0].text;
+      expect(text).toContain('hello-dolly 1.6');
+      expect(text).toMatch(/hello\.php:\d+: function hello_dolly/);
+    }, getTimeout(30000));
+
+    test('should report when nothing matches', async () => {
+      const client = testClient.getClient();
+
+      const response = await callTool(client, 'search_plugin_code', {
+        slug: testPluginSlug,
+        pattern: 'this-text-does-not-exist-anywhere'
+      }) as any;
+
+      expect(response.content[0].text).toMatch(/^No matches/);
+    }, getTimeout(30000));
+
+    test('should reject an invalid regular expression', async () => {
+      const client = testClient.getClient();
+
+      await expect(
+        callTool(client, 'search_plugin_code', { slug: testPluginSlug, pattern: '(', regex: true })
+      ).rejects.toThrow(/Invalid regular expression/);
+    }, getTimeout(30000));
+  });
+
+  describe('security_review tool', () => {
+    test('should review the changes between an older version and the latest', async () => {
+      const client = testClient.getClient();
+
+      const versionsResponse = await callTool(client, 'list_plugin_versions', { slug: testPluginSlug }) as any;
+      const { versions, latest } = JSON.parse(versionsResponse.content[0].text);
+      const older = versions[versions.length - 1];
+
+      const response = await callTool(client, 'security_review', {
+        slug: testPluginSlug,
+        from_version: older
+      }) as any;
+
+      const text = response.content[0].text;
+      expect(text).toContain(`Security review of ${testPluginSlug} ${older} → ${latest}`);
+      expect(text).toMatch(/Changed PHP files: \d+/);
+      expect(text).toContain('## Protections removed');
+      expect(text).toContain('## High-risk code added');
+    }, getTimeout(60000));
+
+    test('should scan the whole plugin and return JSON in detailed format', async () => {
+      const client = testClient.getClient();
+
+      const response = await callTool(client, 'security_review', {
+        slug: testPluginSlug,
+        format: 'detailed'
+      }) as any;
+
+      const report = JSON.parse(response.content[0].text);
+      expect(report.mode).toBe('full');
+      expect(report.filesScanned).toBeGreaterThan(0);
+      expect(Array.isArray(report.findings)).toBe(true);
+    }, getTimeout(60000));
+
+    test('should reject reviewing a version against itself', async () => {
+      const client = testClient.getClient();
+
+      await expect(
+        callTool(client, 'security_review', { slug: testPluginSlug, from_version: '1.6', to_version: '1.6' })
+      ).rejects.toThrow();
+    }, getTimeout(15000));
+  });
+
+  describe('find_repository_url tool', () => {
+    test('should find the GitHub repository declared by a plugin', async () => {
+      const client = testClient.getClient();
+
+      const response = await callTool(client, 'find_repository_url', { slug: 'query-monitor' }) as any;
+
+      expect(response.content[0].text).toContain('Repository URL: https://github.com/johnbillion/query-monitor');
+    }, getTimeout(60000));
+
+    test('should say so when a plugin declares no repository', async () => {
+      const client = testClient.getClient();
+
+      const response = await callTool(client, 'find_repository_url', { slug: testPluginSlug }) as any;
+
+      expect(response.content[0].text).toContain(`No repository URL found for plugin: ${testPluginSlug}`);
+    }, getTimeout(30000));
+
+    test('should reject invalid slugs', async () => {
+      const client = testClient.getClient();
+
+      await expect(callTool(client, 'find_repository_url', { slug: '../etc' })).rejects.toThrow();
     }, getTimeout(15000));
   });
 });

@@ -1,26 +1,41 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import { exec } from 'child_process';
+import { execFile } from 'child_process';
 import { promisify } from 'util';
-import fetch from 'node-fetch';
 import { PluginExtractor, ExtractedPlugin } from './plugin-extractor.js';
 import { SystemPaths } from './system-paths.js';
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
+
+/**
+ * Owner and repository names allowed by GitHub, GitLab and Bitbucket.
+ * Anything else is rejected, so a URL found in plugin files can never carry
+ * shell syntax, extra arguments or path segments into a download.
+ */
+const REPO_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
+
+const HOSTS = {
+  github: 'github.com',
+  gitlab: 'gitlab.com',
+  bitbucket: 'bitbucket.org'
+} as const;
+
+/** git must never stop to ask for credentials (private or missing repositories). */
+const GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
 
 /**
  * Information about a plugin's source code repository
  */
 export interface RepositoryInfo {
-  /** Type of repository (github, gitlab, bitbucket, svn, etc.) */
-  type: 'github' | 'gitlab' | 'bitbucket' | 'svn' | 'unknown';
+  /** Hosting service of the repository */
+  type: 'github' | 'gitlab' | 'bitbucket';
   /** Full URL to the repository */
   url: string;
   /** Organization or username */
   owner?: string;
   /** Repository name */
   repo?: string;
-  /** Default branch (if known) */
+  /** Branch that was downloaded (set after a download) */
   branch?: string;
 }
 
@@ -44,9 +59,9 @@ export class RepositoryExtractor {
   private repoDir: string;
   private extractor: PluginExtractor;
 
-  constructor(repoDir?: string) {
+  constructor(repoDir?: string, extractor?: PluginExtractor) {
     this.repoDir = repoDir || path.join(SystemPaths.getTempDir(), 'repositories');
-    this.extractor = new PluginExtractor();
+    this.extractor = extractor || new PluginExtractor();
   }
 
   /**
@@ -125,14 +140,16 @@ export class RepositoryExtractor {
     const phpFiles = await this.extractor.getPluginFiles(extractedPlugin, '.php');
 
     // Look for main plugin file (prioritized list)
-    const mainPhpFile = phpFiles.find(f =>
-      f === `${extractedPlugin.slug}.php` ||
+    const slugPrefix = `${extractedPlugin.slug}/`;
+    const mainPhpFile = phpFiles.find(file => {
+      const f = file.startsWith(slugPrefix) ? file.slice(slugPrefix.length) : file;
+      return f === `${extractedPlugin.slug}.php` ||
       f === 'plugin.php' ||
       f === 'index.php' ||
       f === 'main.php' ||
       f === `class-${extractedPlugin.slug}.php` ||
-      f === `${extractedPlugin.slug}-plugin.php`
-    );
+        f === `${extractedPlugin.slug}-plugin.php`;
+    });
 
     if (mainPhpFile) {
       searchFiles.unshift(mainPhpFile); // Add at beginning for priority
@@ -252,56 +269,13 @@ export class RepositoryExtractor {
       }
     }
 
-    // Select the URL with highest score
-    if (foundUrls.size > 0) {
-      let bestUrl = '';
-      let bestScore = 0;
-      for (const [url, score] of foundUrls.entries()) {
-        if (score > bestScore) {
-          bestUrl = url;
-          bestScore = score;
-        }
-      }
-
-      if (bestUrl) {
-        const info = this.parseRepositoryUrl(bestUrl);
-        if (info) {
-          console.error(`Found repository URL for ${extractedPlugin.slug}: ${info.url} (score: ${bestScore})`);
-          return info;
-        }
-      }
-    }
-
-    // Fallback: Try to construct GitHub URL from author info if no repo found
-    const readmeFile = searchFiles.find(f => f.toLowerCase().includes('readme'));
-    if (readmeFile) {
-      const content = await this.extractor.readPluginFile(extractedPlugin, readmeFile);
-      if (content) {
-        // Look for author patterns
-        const authorMatch = content.match(/Contributors?:\s*([a-z0-9_-]+)/i) ||
-                           content.match(/Author:\s*([a-z0-9_-]+)/i);
-
-        if (authorMatch) {
-          const author = authorMatch[1];
-          // Try common patterns: author/plugin-slug
-          const possibleUrls = [
-            `https://github.com/${author}/${extractedPlugin.slug}`,
-            `https://github.com/${author}/wp-${extractedPlugin.slug}`,
-            `https://github.com/${author}/${extractedPlugin.slug}-wordpress`,
-            `https://github.com/${author}/${extractedPlugin.slug}-wp`
-          ];
-
-          // Note: In production, you'd want to verify these URLs exist
-          // For now, we'll return the most likely one
-          console.error(`No repository URL found directly, trying constructed URL for ${extractedPlugin.slug}`);
-          return {
-            type: 'github',
-            url: possibleUrls[0],
-            owner: author,
-            repo: extractedPlugin.slug,
-            branch: 'main'
-          };
-        }
+    // Pick the highest-scoring URL that is a valid repository URL
+    const ranked = [...foundUrls.entries()].sort((x, y) => y[1] - x[1]);
+    for (const [url, score] of ranked) {
+      const info = this.parseRepositoryUrl(url);
+      if (info) {
+        console.error(`Found repository URL for ${extractedPlugin.slug}: ${info.url} (score: ${score})`);
+        return info;
       }
     }
 
@@ -310,215 +284,123 @@ export class RepositoryExtractor {
   }
 
   /**
-   * Parse a repository URL and extract information
+   * Parse a GitHub, GitLab or Bitbucket URL into its owner and repository.
+   * Only accepts owner and repository names made of letters, digits, ".", "_" and "-",
+   * so the result is safe to pass to git or to build an archive URL.
+   * @returns Repository info, or null for other hosts and malformed URLs
    */
-  private parseRepositoryUrl(url: string): RepositoryInfo | null {
-    // Clean up the URL
-    url = url.trim()
-      .replace(/\.git$/, '')
-      .replace(/^git@/, 'https://')
-      .replace(/^git:\/\//, 'https://')
-      .replace(/:([^\/])/, '/$1'); // Convert SSH format to HTTPS
-
-    // GitHub
-    const githubMatch = url.match(/github\.com[\/:]([^\/]+)\/([^\/\s\.]+)/i);
-    if (githubMatch) {
-      return {
-        type: 'github',
-        url: `https://github.com/${githubMatch[1]}/${githubMatch[2]}`,
-        owner: githubMatch[1],
-        repo: githubMatch[2],
-        branch: 'main' // Will try 'master' as fallback
-      };
-    }
-
-    // GitLab
-    const gitlabMatch = url.match(/gitlab\.com[\/:]([^\/]+)\/([^\/\s\.]+)/i);
-    if (gitlabMatch) {
-      return {
-        type: 'gitlab',
-        url: `https://gitlab.com/${gitlabMatch[1]}/${gitlabMatch[2]}`,
-        owner: gitlabMatch[1],
-        repo: gitlabMatch[2],
-        branch: 'main'
-      };
-    }
-
-    // Bitbucket
-    const bitbucketMatch = url.match(/bitbucket\.org[\/:]([^\/]+)\/([^\/\s\.]+)/i);
-    if (bitbucketMatch) {
-      return {
-        type: 'bitbucket',
-        url: `https://bitbucket.org/${bitbucketMatch[1]}/${bitbucketMatch[2]}`,
-        owner: bitbucketMatch[1],
-        repo: bitbucketMatch[2],
-        branch: 'master'
-      };
-    }
-
-    // WordPress SVN
-    if (url.includes('plugins.svn.wordpress.org')) {
-      const svnMatch = url.match(/plugins\.svn\.wordpress\.org\/([^\/]+)/i);
-      if (svnMatch) {
-        return {
-          type: 'svn',
-          url: `https://plugins.svn.wordpress.org/${svnMatch[1]}/trunk/`,
-          repo: svnMatch[1]
-        };
+  parseRepositoryUrl(url: string): RepositoryInfo | null {
+    for (const [type, host] of Object.entries(HOSTS) as Array<[RepositoryInfo['type'], string]>) {
+      const match = url.trim().match(new RegExp(`${host.replace('.', '\\.')}[/:]([^/\\s"'()<>]+)/([^/\\s"'()<>#?]+)`, 'i'));
+      if (!match) {
+        continue;
       }
+      const owner = match[1];
+      const repo = match[2].replace(/\.git$/i, '');
+      if (!REPO_NAME_PATTERN.test(owner) || !REPO_NAME_PATTERN.test(repo) || repo === '.' || repo === '..') {
+        return null;
+      }
+      return { type, url: `https://${host}/${owner}/${repo}`, owner, repo };
     }
-
-    // Generic URL
-    if (url.startsWith('http')) {
-      return {
-        type: 'unknown',
-        url: url
-      };
-    }
-
     return null;
   }
 
   /**
-   * Download repository using git clone or svn checkout
+   * Clone the repository's default branch with git (shallow).
+   * git is run without a shell and the URL is rebuilt from validated parts.
+   * @throws Error if git is missing or the clone fails
    */
   async downloadRepository(repoInfo: RepositoryInfo, slug: string): Promise<RepositoryDownload> {
+    const safe = this.requireSafe(repoInfo);
     await this.ensureRepoDir();
 
     const repoPath = path.join(this.repoDir, `${slug}-repo`);
-
-    // Clean up existing clone
-    try {
-      await fs.rm(repoPath, { recursive: true, force: true });
-    } catch {
-      // Directory might not exist
-    }
+    await fs.rm(repoPath, { recursive: true, force: true });
 
     try {
-      if (repoInfo.type === 'svn') {
-        // Use svn for WordPress.org repositories
-        await execAsync(`svn checkout "${repoInfo.url}" "${repoPath}"`, {
-          timeout: 60000 // 1 minute timeout
-        });
-      } else {
-        // Try git clone
-        let cloneSuccess = false;
-        const branches = repoInfo.branch ? [repoInfo.branch, 'master', 'main'] : ['main', 'master'];
-
-        for (const branch of branches) {
-          try {
-            await execAsync(`git clone --depth 1 --branch ${branch} "${repoInfo.url}" "${repoPath}"`, {
-              timeout: 60000
-            });
-            cloneSuccess = true;
-            repoInfo.branch = branch;
-            break;
-          } catch {
-            // Try next branch
-          }
-        }
-
-        if (!cloneSuccess) {
-          // Try without specifying branch
-          await execAsync(`git clone --depth 1 "${repoInfo.url}" "${repoPath}"`, {
-            timeout: 60000
-          });
-        }
-      }
-
-      // Get list of files
-      const files = await this.getRepositoryFiles(repoPath);
-
-      return {
-        path: repoPath,
-        info: repoInfo,
-        files
-      };
+      await execFileAsync('git', ['clone', '--depth', '1', '--', `${safe.url}.git`, repoPath], {
+        timeout: 60000,
+        env: GIT_ENV
+      });
+      const { stdout } = await execFileAsync('git', ['-C', repoPath, 'rev-parse', '--abbrev-ref', 'HEAD'], {
+        env: GIT_ENV
+      });
+      safe.branch = stdout.trim() || undefined;
     } catch (error: any) {
+      await fs.rm(repoPath, { recursive: true, force: true });
       throw new Error(`Failed to download repository: ${error.message}`);
     }
-  }
-
-  /**
-   * Download repository using HTTP (fallback for when git/svn is not available)
-   */
-  async downloadRepositoryViaHttp(repoInfo: RepositoryInfo, slug: string): Promise<RepositoryDownload> {
-    await this.ensureRepoDir();
-
-    const repoPath = path.join(this.repoDir, `${slug}-repo`);
-
-    // Clean up existing download
-    try {
-      await fs.rm(repoPath, { recursive: true, force: true });
-    } catch {
-      // Directory might not exist
-    }
-
-    // Generate download URL based on repository type
-    let downloadUrl: string | null = null;
-
-    if (repoInfo.type === 'github' && repoInfo.owner && repoInfo.repo) {
-      // GitHub archive download
-      const branch = repoInfo.branch || 'main';
-      downloadUrl = `https://api.github.com/repos/${repoInfo.owner}/${repoInfo.repo}/zipball/${branch}`;
-    } else if (repoInfo.type === 'gitlab' && repoInfo.owner && repoInfo.repo) {
-      // GitLab archive download
-      const branch = repoInfo.branch || 'main';
-      downloadUrl = `https://gitlab.com/${repoInfo.owner}/${repoInfo.repo}/-/archive/${branch}/${repoInfo.repo}-${branch}.zip`;
-    } else if (repoInfo.type === 'bitbucket' && repoInfo.owner && repoInfo.repo) {
-      // Bitbucket download
-      const branch = repoInfo.branch || 'master';
-      downloadUrl = `https://bitbucket.org/${repoInfo.owner}/${repoInfo.repo}/get/${branch}.zip`;
-    }
-
-    if (!downloadUrl) {
-      throw new Error(`Cannot download repository via HTTP for type: ${repoInfo.type}`);
-    }
-
-    // Download the archive
-    const response = await fetch(downloadUrl, {
-      headers: {
-        'User-Agent': 'WordPress-MCP-Server/1.0'
-      }
-    });
-
-    if (!response.ok) {
-      throw new Error(`Failed to download repository: ${response.statusText}`);
-    }
-
-    // Save to temp file
-    const tempZip = path.join(this.repoDir, `${slug}-temp.zip`);
-    const buffer = await response.buffer();
-    await fs.writeFile(tempZip, buffer);
-
-    // Extract using the plugin extractor
-    const extracted = await this.extractor.extractPlugin(tempZip, slug + '-repo-temp');
-
-    if (!extracted) {
-      throw new Error('Failed to extract repository archive');
-    }
-
-    // Move to final location (handle nested directory structure)
-    const entries = await fs.readdir(extracted.extractPath, { withFileTypes: true });
-    if (entries.length === 1 && entries[0].isDirectory()) {
-      // Archive has a single root directory, move its contents
-      const rootDir = path.join(extracted.extractPath, entries[0].name);
-      await fs.rename(rootDir, repoPath);
-    } else {
-      // Archive has multiple items at root
-      await fs.rename(extracted.extractPath, repoPath);
-    }
-
-    // Clean up temp file
-    await fs.unlink(tempZip).catch(() => {});
-
-    // Get list of files
-    const files = await this.getRepositoryFiles(repoPath);
 
     return {
       path: repoPath,
-      info: repoInfo,
-      files
+      info: safe,
+      files: await this.getRepositoryFiles(repoPath)
+    };
+  }
+
+  /**
+   * Re-validate repository info before using it, in case it did not come from parseRepositoryUrl.
+   * @throws Error if the info does not describe a valid GitHub, GitLab or Bitbucket repository
+   */
+  private requireSafe(repoInfo: RepositoryInfo): RepositoryInfo {
+    const parsed = repoInfo.owner && repoInfo.repo
+      ? this.parseRepositoryUrl(`https://${HOSTS[repoInfo.type]}/${repoInfo.owner}/${repoInfo.repo}`)
+      : null;
+    if (!parsed || parsed.type !== repoInfo.type) {
+      throw new Error(`Unsupported repository: ${repoInfo.url}`);
+    }
+    return parsed;
+  }
+
+  /**
+   * Download the repository's default branch as a ZIP archive (no git needed).
+   * @throws Error if the archive cannot be downloaded or extracted
+   */
+  async downloadRepositoryViaHttp(repoInfo: RepositoryInfo, slug: string): Promise<RepositoryDownload> {
+    const safe = this.requireSafe(repoInfo);
+    await this.ensureRepoDir();
+
+    const repoPath = path.join(this.repoDir, `${slug}-repo`);
+    await fs.rm(repoPath, { recursive: true, force: true });
+
+    const downloadUrl = {
+      github: `https://api.github.com/repos/${safe.owner}/${safe.repo}/zipball`,
+      gitlab: `https://gitlab.com/${safe.owner}/${safe.repo}/-/archive/HEAD/${safe.repo}-HEAD.zip`,
+      bitbucket: `https://bitbucket.org/${safe.owner}/${safe.repo}/get/HEAD.zip`
+    }[safe.type];
+
+    const response = await fetch(downloadUrl, {
+      headers: { 'User-Agent': 'WordPress-MCP-Server/1.0' }
+    });
+    if (!response.ok) {
+      throw new Error(`Failed to download repository: ${response.status} ${response.statusText}`);
+    }
+
+    const tempZip = path.join(this.repoDir, `${slug}-temp.zip`);
+    await fs.writeFile(tempZip, Buffer.from(await response.arrayBuffer()));
+
+    const tempSlug = `${slug}-repo-temp`;
+    try {
+      const extracted = await this.extractor.extractPlugin(tempZip, tempSlug);
+      if (!extracted) {
+        throw new Error('Failed to extract repository archive');
+      }
+
+      // Archives wrap everything in a single top-level folder: use its contents
+      const entries = await fs.readdir(extracted.extractPath, { withFileTypes: true });
+      const source = entries.length === 1 && entries[0].isDirectory()
+        ? path.join(extracted.extractPath, entries[0].name)
+        : extracted.extractPath;
+      await fs.cp(source, repoPath, { recursive: true });
+      await fs.rm(extracted.extractPath, { recursive: true, force: true });
+    } finally {
+      await fs.unlink(tempZip).catch(() => {});
+    }
+
+    return {
+      path: repoPath,
+      info: safe,
+      files: await this.getRepositoryFiles(repoPath)
     };
   }
 
@@ -552,42 +434,5 @@ export class RepositoryExtractor {
 
     await walkDir(repoPath, repoPath);
     return files.sort();
-  }
-
-  /**
-   * Compare JS and CSS files between plugin and repository
-   */
-  async compareAssets(extractedPlugin: ExtractedPlugin, repoDownload: RepositoryDownload): Promise<{
-    jsFiles: Array<{ file: string; inPlugin: boolean; inRepo: boolean; }>;
-    cssFiles: Array<{ file: string; inPlugin: boolean; inRepo: boolean; }>;
-  }> {
-    // Get JS and CSS files from plugin
-    const pluginJsFiles = await this.extractor.getPluginFiles(extractedPlugin, '.js');
-    const pluginCssFiles = await this.extractor.getPluginFiles(extractedPlugin, '.css');
-
-    // Get JS and CSS files from repository
-    const repoJsFiles = repoDownload.files.filter(f => f.endsWith('.js'));
-    const repoCssFiles = repoDownload.files.filter(f => f.endsWith('.css'));
-
-    // Create comparison lists
-    const allJsFiles = new Set([...pluginJsFiles, ...repoJsFiles]);
-    const allCssFiles = new Set([...pluginCssFiles, ...repoCssFiles]);
-
-    const jsComparison = Array.from(allJsFiles).map(file => ({
-      file,
-      inPlugin: pluginJsFiles.includes(file),
-      inRepo: repoJsFiles.includes(file)
-    }));
-
-    const cssComparison = Array.from(allCssFiles).map(file => ({
-      file,
-      inPlugin: pluginCssFiles.includes(file),
-      inRepo: repoCssFiles.includes(file)
-    }));
-
-    return {
-      jsFiles: jsComparison.sort((a, b) => a.file.localeCompare(b.file)),
-      cssFiles: cssComparison.sort((a, b) => a.file.localeCompare(b.file))
-    };
   }
 }

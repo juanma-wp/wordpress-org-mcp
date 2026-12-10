@@ -28,19 +28,19 @@ The Claude CLI provides a simpler way to add MCP servers with different scopes:
 
 #### For Project-Specific Configuration (Shareable via Git)
 ```bash
-claude mcp add --scope project --transport stdio wordpress-org node /absolute/path/to/your/project/dist/index.js
+claude mcp add --scope project --transport stdio wordpress-org node /absolute/path/to/your/project/dist/cli.js
 ```
 This creates a `.mcp.json` file in your project root that can be committed to version control.
 
 #### For Local-Only Configuration (Not Shared)
 ```bash
-claude mcp add --scope local --transport stdio wordpress-org node /absolute/path/to/your/project/dist/index.js
+claude mcp add --scope local --transport stdio wordpress-org node /absolute/path/to/your/project/dist/cli.js
 ```
 This stores the configuration in the `.claude/` directory (machine-specific, not shared via git).
 
 #### For User-Wide Configuration (All Projects)
 ```bash
-claude mcp add --scope user --transport stdio wordpress-org node /absolute/path/to/your/project/dist/index.js
+claude mcp add --scope user --transport stdio wordpress-org node /absolute/path/to/your/project/dist/cli.js
 ```
 
 **Other Useful CLI Commands:**
@@ -78,7 +78,7 @@ Claude Desktop looks for MCP servers in its configuration file. The location var
   "mcpServers": {
     "wordpress-org-local": {
       "command": "node",
-      "args": ["/absolute/path/to/your/project/dist/index.js"],
+      "args": ["/absolute/path/to/your/project/dist/cli.js"],
       "env": {}
     }
   }
@@ -94,7 +94,7 @@ Claude Desktop looks for MCP servers in its configuration file. The location var
   "mcpServers": {
     "wordpress-org-local": {
       "command": "node",
-      "args": ["/Users/username/projects/wordpress-org-mcp/dist/index.js"],
+      "args": ["/Users/username/projects/wordpress-org-mcp/dist/cli.js"],
       "env": {}
     }
   }
@@ -132,7 +132,7 @@ For active development:
 ### Server Not Showing Up
 
 - Verify the path in the config file is absolute and correct
-- Check that `dist/index.js` exists after building
+- Check that `dist/cli.js` exists after building
 - Ensure the JSON configuration is valid (no trailing commas, proper quotes)
 - Restart Claude Desktop completely
 
@@ -151,7 +151,7 @@ You can add multiple MCP servers to test them together:
   "mcpServers": {
     "wordpress-org-local": {
       "command": "node",
-      "args": ["/path/to/wordpress-org-mcp/dist/index.js"]
+      "args": ["/path/to/wordpress-org-mcp/dist/cli.js"]
     },
     "another-server": {
       "command": "node",

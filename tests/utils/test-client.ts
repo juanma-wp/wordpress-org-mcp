@@ -19,7 +19,7 @@ export class TestMCPClient {
     }
 
     // Use StdioClientTransport to spawn the server process
-    const serverPath = path.join(process.cwd(), 'dist', 'index.js');
+    const serverPath = path.join(process.cwd(), 'dist', 'cli.js');
     this.transport = new StdioClientTransport({
       command: 'node',
       args: [serverPath],

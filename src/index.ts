@@ -11,8 +11,15 @@ import {
 import { WordPressOrgAPI } from './wordpress-api.js';
 import { PluginExtractor } from './plugin-extractor.js';
 import { PluginComparator } from './plugin-comparator.js';
-import { RepositoryExtractor } from './repository-extractor.js';
 import * as path from 'path';
+import * as fs from 'fs/promises';
+import { createRequire } from 'module';
+import { assertValidSlug } from './validation.js';
+import { formatSecurityReport, reviewChanges, scanPlugin } from './security-review.js';
+import { RepositoryExtractor } from './repository-extractor.js';
+
+/** Package version, reported to MCP clients during initialization */
+const { version: packageVersion } = createRequire(import.meta.url)('../package.json') as { version: string };
 
 /**
  * WordPress.org MCP (Model Context Protocol) Server
@@ -27,6 +34,7 @@ import * as path from 'path';
  * - Extract and analyze plugin contents
  * - Compare local plugins with WordPress.org versions
  * - Generate file-level diffs
+ * - List released versions, read readme sections and compare two released versions
  */
 export class WordPressOrgMCPServer {
   /** The MCP server instance for handling protocol communication */
@@ -37,7 +45,7 @@ export class WordPressOrgMCPServer {
   private extractor: PluginExtractor;
   /** Plugin comparison utility for generating diffs */
   private comparator: PluginComparator;
-  /** Repository extraction and download utility */
+  /** Finds and downloads a plugin's source repository */
   private repositoryExtractor: RepositoryExtractor;
 
   /**
@@ -48,7 +56,7 @@ export class WordPressOrgMCPServer {
     this.server = new Server(
       {
         name: 'wordpress-org-mcp-server',
-        version: '1.0.0',
+        version: packageVersion,
       },
       {
         capabilities: {
@@ -64,9 +72,7 @@ export class WordPressOrgMCPServer {
     this.api = new WordPressOrgAPI(customCacheDir);
     this.extractor = new PluginExtractor(customExtractDir);
     this.comparator = new PluginComparator();
-    this.repositoryExtractor = new RepositoryExtractor(
-      process.env.WP_MCP_REPO_DIR
-    );
+    this.repositoryExtractor = new RepositoryExtractor(process.env.WP_MCP_REPO_DIR, this.extractor);
 
     this.setupToolHandlers();
   }
@@ -186,6 +192,47 @@ export class WordPressOrgMCPServer {
           }
         },
         {
+          name: 'search_plugin_code',
+          description: 'Search the code of a WordPress.org plugin for text or a regular expression. Downloads and extracts the plugin first if needed. Returns file, line number and line for each match.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              slug: {
+                type: 'string',
+                description: 'Plugin slug'
+              },
+              pattern: {
+                type: 'string',
+                description: 'Text to search for (or a regular expression when regex is true), e.g. "wp_ajax_" or "\\$wpdb->query\\("'
+              },
+              version: {
+                type: 'string',
+                description: 'Search a specific released version instead of the already extracted (or latest) copy'
+              },
+              regex: {
+                type: 'boolean',
+                description: 'Treat pattern as a JavaScript regular expression (default: false)',
+                default: false
+              },
+              case_sensitive: {
+                type: 'boolean',
+                description: 'Match case exactly (default: false)',
+                default: false
+              },
+              extension: {
+                type: 'string',
+                description: 'Only search files with this extension (e.g., ".php", ".js")'
+              },
+              max_results: {
+                type: 'number',
+                description: 'Maximum number of matching lines to return (default: 100, max: 1000)',
+                default: 100
+              }
+            },
+            required: ['slug', 'pattern']
+          }
+        },
+        {
           name: 'compare_plugins',
           description: 'Compare a local plugin with a WordPress.org plugin',
           inputSchema: {
@@ -229,6 +276,96 @@ export class WordPressOrgMCPServer {
               }
             },
             required: ['local_path', 'wp_org_slug', 'file_path']
+          }
+        },
+        {
+          name: 'list_plugin_versions',
+          description: 'List the released versions of a WordPress.org plugin, newest first',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              slug: {
+                type: 'string',
+                description: 'Plugin slug'
+              }
+            },
+            required: ['slug']
+          }
+        },
+        {
+          name: 'get_plugin_readme',
+          description: 'Get the readme of a WordPress.org plugin (description, installation, FAQ, changelog, ...) as plain text',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              slug: {
+                type: 'string',
+                description: 'Plugin slug'
+              },
+              section: {
+                type: 'string',
+                description: 'Only return this section (e.g., "changelog", "faq"). Returns all sections if omitted.'
+              }
+            },
+            required: ['slug']
+          }
+        },
+        {
+          name: 'compare_plugin_versions',
+          description: 'Compare two released versions of a WordPress.org plugin',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              slug: {
+                type: 'string',
+                description: 'Plugin slug'
+              },
+              from_version: {
+                type: 'string',
+                description: 'Older version (e.g., "1.6")'
+              },
+              to_version: {
+                type: 'string',
+                description: 'Newer version (default: "latest")',
+                default: 'latest'
+              },
+              format: {
+                type: 'string',
+                enum: ['summary', 'detailed'],
+                description: 'Output format: "summary" lists changed files, "detailed" includes diffs as JSON (default: "summary")',
+                default: 'summary'
+              }
+            },
+            required: ['slug', 'from_version']
+          }
+        },
+        {
+          name: 'security_review',
+          description: 'Heuristic security review of a WordPress.org plugin\'s PHP code. With from_version, only looks at lines changed between two releases and highlights removed nonce/capability checks, newly added risky calls (eval, unserialize, unprepared SQL, open endpoints, …) and likely hardening. Without from_version, scans the whole plugin. Findings are lines to check by hand, not confirmed vulnerabilities.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              slug: {
+                type: 'string',
+                description: 'Plugin slug'
+              },
+              from_version: {
+                type: 'string',
+                description: 'Older version to compare from (e.g., "1.6"). Omit to scan the whole plugin.'
+              },
+              to_version: {
+                type: 'string',
+                description: 'Version to review (default: "latest")',
+                default: 'latest'
+              },
+              format: {
+                type: 'string',
+                enum: ['summary', 'detailed'],
+                description: 'Output format: "summary" is a readable report, "detailed" returns every finding as JSON (default: "summary")',
+                default: 'summary'
+              }
+            },
+            required: ['slug']
           }
         },
         {
@@ -334,10 +471,20 @@ export class WordPressOrgMCPServer {
             return await this.handleListPluginFiles(args);
           case 'read_plugin_file':
             return await this.handleReadPluginFile(args);
+          case 'search_plugin_code':
+            return await this.handleSearchPluginCode(args);
           case 'compare_plugins':
             return await this.handleComparePlugins(args);
           case 'get_file_diff':
             return await this.handleGetFileDiff(args);
+          case 'list_plugin_versions':
+            return await this.handleListPluginVersions(args);
+          case 'get_plugin_readme':
+            return await this.handleGetPluginReadme(args);
+          case 'compare_plugin_versions':
+            return await this.handleComparePluginVersions(args);
+          case 'security_review':
+            return await this.handleSecurityReview(args);
           case 'find_repository_url':
             return await this.handleFindRepositoryUrl(args);
           case 'download_from_repository':
@@ -465,6 +612,7 @@ export class WordPressOrgMCPServer {
    */
   private async handleListPluginFiles(args: any) {
     const { slug, extension } = args;
+    assertValidSlug(slug);
     const extractPath = path.join(this.extractor.extractDir, slug);
     const extracted = { slug, extractPath, files: [] };
 
@@ -488,6 +636,7 @@ export class WordPressOrgMCPServer {
    */
   private async handleReadPluginFile(args: any) {
     const { slug, file_path } = args;
+    assertValidSlug(slug);
     const extractPath = path.join(this.extractor.extractDir, slug);
     const extracted = { slug, extractPath, files: [] };
 
@@ -504,6 +653,82 @@ export class WordPressOrgMCPServer {
         }
       ]
     };
+  }
+
+  /**
+   * Handle search_plugin_code tool requests.
+   * Searches an extracted plugin, extracting it first when it is not on disk yet.
+   * @param args - Tool arguments containing slug, pattern and optional version, regex,
+   *               case_sensitive, extension and max_results
+   * @returns MCP response with "file:line: text" matches and a summary line
+   * @throws McpError if the plugin cannot be fetched or the pattern is invalid
+   */
+  private async handleSearchPluginCode(args: any) {
+    const { slug, pattern, version, regex = false, case_sensitive = false, extension } = args;
+    assertValidSlug(slug);
+    const maxResults = Math.min(Math.max(Math.floor(Number(args.max_results) || 100), 1), 1000);
+
+    let root: string;
+    if (version) {
+      root = await this.extractVersion(slug, version);
+    } else {
+      const extractPath = path.join(this.extractor.extractDir, slug);
+      const alreadyExtracted = await fs.stat(extractPath).then((s) => s.isDirectory(), () => false);
+      root = alreadyExtracted
+        ? await this.extractor.getPluginRoot({ slug, extractPath, files: [] })
+        : await this.extractLatest(slug);
+    }
+
+    let result;
+    try {
+      result = await this.extractor.searchPluginCode(root, {
+        pattern,
+        regex,
+        caseSensitive: case_sensitive,
+        extension,
+        maxResults
+      });
+    } catch (error) {
+      throw new McpError(ErrorCode.InvalidParams, (error as Error).message);
+    }
+
+    const lines = result.matches.map((m) => `${m.file}:${m.line}: ${m.text}`);
+    const files = new Set(result.matches.map((m) => m.file)).size;
+    let summary = result.matches.length === 0
+      ? `No matches for "${pattern}" in ${result.filesSearched} files of ${slug}${version ? ` ${version}` : ''}.`
+      : `${result.matches.length} matches in ${files} files (${result.filesSearched} files searched) in ${slug}${version ? ` ${version}` : ''}.`;
+    if (result.truncated) {
+      summary += ` Stopped at ${maxResults} matches; narrow the pattern or raise max_results to see more.`;
+    }
+
+    return {
+      content: [
+        {
+          type: 'text' as const,
+          text: [summary, ...lines].join('\n')
+        }
+      ]
+    };
+  }
+
+  /**
+   * Download and extract the latest version of a plugin into "<slug>".
+   * @param slug - Plugin slug
+   * @returns Path to the plugin's root directory
+   * @throws McpError if the plugin cannot be downloaded or extracted
+   */
+  private async extractLatest(slug: string): Promise<string> {
+    const zipPath = await this.api.downloadPlugin(slug);
+    if (!zipPath) {
+      throw new McpError(ErrorCode.InvalidRequest, `Failed to download plugin: ${slug}`);
+    }
+
+    const extracted = await this.extractor.extractPlugin(zipPath, slug);
+    if (!extracted) {
+      throw new McpError(ErrorCode.InternalError, `Failed to extract plugin: ${slug}`);
+    }
+
+    return this.extractor.getPluginRoot(extracted);
   }
 
   /**
@@ -527,7 +752,8 @@ export class WordPressOrgMCPServer {
       throw new McpError(ErrorCode.InternalError, `Failed to extract plugin: ${wp_org_slug}`);
     }
 
-    const comparison = await this.comparator.comparePlugins(local_path, extracted.extractPath);
+    const remoteRoot = await this.extractor.getPluginRoot(extracted);
+    const comparison = await this.comparator.comparePlugins(local_path, remoteRoot);
 
     if (format === 'summary') {
       return {
@@ -571,11 +797,11 @@ export class WordPressOrgMCPServer {
       throw new McpError(ErrorCode.InternalError, `Failed to extract plugin: ${wp_org_slug}`);
     }
 
-    const comparison = await this.comparator.comparePlugins(local_path, extracted.extractPath);
-    const fileComparison = comparison.files.find(f => f.file === file_path);
+    const remoteRoot = await this.extractor.getPluginRoot(extracted);
+    const fileComparison = await this.comparator.compareFile(local_path, remoteRoot, file_path);
 
     if (!fileComparison) {
-      throw new McpError(ErrorCode.InvalidRequest, `File not found in comparison: ${file_path}`);
+      throw new McpError(ErrorCode.InvalidRequest, `File not found in either plugin: ${file_path}`);
     }
 
     return {
@@ -587,6 +813,186 @@ export class WordPressOrgMCPServer {
       ]
     };
   }
+  /**
+   * Handle list_plugin_versions tool requests.
+   * @param args - Tool arguments containing plugin slug
+   * @returns MCP response with the latest version and all released versions
+   * @throws McpError if plugin is not found
+   */
+  private async handleListPluginVersions(args: any) {
+    const { slug } = args;
+    const versions = await this.api.getPluginVersions(slug);
+
+    if (!versions) {
+      throw new McpError(ErrorCode.InvalidRequest, `Plugin not found: ${slug}`);
+    }
+
+    return {
+      content: [
+        {
+          type: 'text' as const,
+          text: JSON.stringify(versions, null, 2)
+        }
+      ]
+    };
+  }
+
+  /**
+   * Handle get_plugin_readme tool requests.
+   * @param args - Tool arguments containing plugin slug and optional section name
+   * @returns MCP response with the requested readme section(s) as plain text
+   * @throws McpError if plugin or section is not found
+   */
+  private async handleGetPluginReadme(args: any) {
+    const { slug, section } = args;
+    const sections = await this.api.getPluginReadme(slug);
+
+    if (!sections) {
+      throw new McpError(ErrorCode.InvalidRequest, `Plugin not found: ${slug}`);
+    }
+
+    let text: string;
+    if (section) {
+      if (!(section in sections)) {
+        throw new McpError(
+          ErrorCode.InvalidRequest,
+          `Section not found: ${section}. Available sections: ${Object.keys(sections).join(', ')}`
+        );
+      }
+      text = sections[section];
+    } else {
+      text = Object.entries(sections)
+        .map(([name, content]) => `## ${name}\n\n${content}`)
+        .join('\n\n');
+    }
+
+    return {
+      content: [
+        {
+          type: 'text' as const,
+          text
+        }
+      ]
+    };
+  }
+
+  /**
+   * Handle compare_plugin_versions tool requests.
+   * Downloads and extracts two released versions side by side and compares them.
+   * @param args - Tool arguments containing slug, from_version, optional to_version and format
+   * @returns MCP response with comparison results (summary or detailed JSON)
+   * @throws McpError if a version cannot be downloaded or extracted
+   */
+  private async handleComparePluginVersions(args: any) {
+    const { slug, from_version, format = 'summary' } = args;
+    let { to_version = 'latest' } = args;
+
+    if (to_version === 'latest') {
+      const info = await this.api.getPluginInfo(slug);
+      if (!info) {
+        throw new McpError(ErrorCode.InvalidRequest, `Plugin not found: ${slug}`);
+      }
+      to_version = info.version;
+    }
+
+    if (from_version === to_version) {
+      throw new McpError(ErrorCode.InvalidRequest, `from_version and to_version are both ${to_version}`);
+    }
+
+    const [fromRoot, toRoot] = await Promise.all([
+      this.extractVersion(slug, from_version),
+      this.extractVersion(slug, to_version)
+    ]);
+
+    const comparison = await this.comparator.comparePlugins(toRoot, fromRoot, {
+      local: to_version,
+      remote: from_version
+    });
+
+    return {
+      content: [
+        {
+          type: 'text' as const,
+          text: format === 'summary'
+            ? this.comparator.formatVersionSummary(comparison, from_version, to_version)
+            : JSON.stringify(comparison, null, 2)
+        }
+      ]
+    };
+  }
+
+  /**
+   * Handle security_review tool requests.
+   * Reviews the lines changed between two releases, or the whole plugin when no
+   * from_version is given.
+   * @param args - Tool arguments containing slug, optional from_version, to_version and format
+   * @returns MCP response with a text report or JSON findings
+   * @throws McpError if a version cannot be downloaded or extracted
+   */
+  private async handleSecurityReview(args: any) {
+    const { slug, from_version, format = 'summary' } = args;
+    assertValidSlug(slug);
+    let { to_version = 'latest' } = args;
+
+    if (to_version === 'latest') {
+      const info = await this.api.getPluginInfo(slug);
+      if (!info) {
+        throw new McpError(ErrorCode.InvalidRequest, `Plugin not found: ${slug}`);
+      }
+      to_version = info.version;
+    }
+
+    if (from_version !== undefined && from_version === to_version) {
+      throw new McpError(ErrorCode.InvalidRequest, `from_version and to_version are both ${to_version}`);
+    }
+
+    let report;
+    let title;
+    if (from_version) {
+      const [fromRoot, toRoot] = await Promise.all([
+        this.extractVersion(slug, from_version),
+        this.extractVersion(slug, to_version)
+      ]);
+      report = await reviewChanges(fromRoot, toRoot);
+      title = `Security review of ${slug} ${from_version} → ${to_version}`;
+    } else {
+      report = await scanPlugin(await this.extractVersion(slug, to_version));
+      title = `Security review of ${slug} ${to_version}`;
+    }
+
+    return {
+      content: [
+        {
+          type: 'text' as const,
+          text: format === 'detailed'
+            ? JSON.stringify({ slug, from_version, to_version, ...report }, null, 2)
+            : formatSecurityReport(report, title)
+        }
+      ]
+    };
+  }
+
+  /**
+   * Download and extract a specific plugin version into its own directory.
+   * @param slug - Plugin slug
+   * @param version - Exact version to extract
+   * @returns Path to the plugin's root directory
+   * @throws McpError if the version cannot be downloaded or extracted
+   */
+  private async extractVersion(slug: string, version: string): Promise<string> {
+    const zipPath = await this.api.downloadPlugin(slug, version);
+    if (!zipPath) {
+      throw new McpError(ErrorCode.InvalidRequest, `Failed to download ${slug} version ${version}`);
+    }
+
+    const extracted = await this.extractor.extractPlugin(zipPath, slug, version);
+    if (!extracted) {
+      throw new McpError(ErrorCode.InternalError, `Failed to extract ${slug} version ${version}`);
+    }
+
+    return this.extractor.getPluginRoot(extracted);
+  }
+
 
   /**
    * Handle find_repository_url tool requests.
@@ -596,6 +1002,7 @@ export class WordPressOrgMCPServer {
    */
   private async handleFindRepositoryUrl(args: any) {
     const { slug } = args;
+    assertValidSlug(slug);
 
     // First download and extract the plugin
     const zipPath = await this.api.downloadPlugin(slug);
@@ -633,9 +1040,6 @@ export class WordPressOrgMCPServer {
     if (repoInfo.repo) {
       output += `Repository Name: ${repoInfo.repo}\n`;
     }
-    if (repoInfo.branch) {
-      output += `Default Branch: ${repoInfo.branch}\n`;
-    }
     output += `\nYou can now use 'download_from_repository' or 'compare_local_with_source' to work with this repository.`;
 
     return {
@@ -656,6 +1060,7 @@ export class WordPressOrgMCPServer {
    */
   private async handleDownloadFromRepository(args: any) {
     const { slug, method = 'git' } = args;
+    assertValidSlug(slug);
 
     // First find the repository URL
     const zipPath = await this.api.downloadPlugin(slug);
@@ -698,7 +1103,7 @@ export class WordPressOrgMCPServer {
       content: [
         {
           type: 'text' as const,
-          text: `Repository downloaded successfully!\n\nRepository: ${repoInfo.url}\nType: ${repoInfo.type}\nPath: ${repoDownload.path}\nFiles: ${repoDownload.files.length}\n\nBranch: ${repoInfo.branch || 'default'}`
+          text: `Repository downloaded successfully!\n\nRepository: ${repoInfo.url}\nType: ${repoInfo.type}\nPath: ${repoDownload.path}\nFiles: ${repoDownload.files.length}\nBranch: ${repoDownload.info.branch || 'default branch (archive download)'}`
         }
       ]
     };
@@ -712,6 +1117,7 @@ export class WordPressOrgMCPServer {
    */
   private async handleCompareWithRepository(args: any) {
     const { slug, format = 'code-focused' } = args;
+    assertValidSlug(slug);
 
     // Download and extract WordPress.org version
     const zipPath = await this.api.downloadPlugin(slug);
@@ -743,7 +1149,11 @@ export class WordPressOrgMCPServer {
     }
 
     // Compare WordPress.org version with repository
-    const wpOrgComparison = await this.comparator.comparePlugins(extracted.extractPath, repoDownload.path);
+    const wpOrgComparison = await this.comparator.comparePlugins(
+      await this.extractor.getPluginRoot(extracted),
+      repoDownload.path,
+      { local: 'WordPress.org', remote: 'Repository' }
+    );
 
     // Categorize files by type
     const codeFiles = {
@@ -905,8 +1315,8 @@ export class WordPressOrgMCPServer {
       const modifiedCodeFiles = codeFiles.php.different.length + codeFiles.js.different.length + codeFiles.css.different.length;
 
       output += `• Total code files analyzed: ${totalCodeFiles}\n`;
-      output += `• Code files identical: ${identicalCodeFiles} (${Math.round(identicalCodeFiles / totalCodeFiles * 100)}%)\n`;
-      output += `• Code files modified: ${modifiedCodeFiles} (${Math.round(modifiedCodeFiles / totalCodeFiles * 100)}%)\n`;
+      output += `• Code files identical: ${identicalCodeFiles} (${Math.round(identicalCodeFiles / Math.max(totalCodeFiles, 1) * 100)}%)\n`;
+      output += `• Code files modified: ${modifiedCodeFiles} (${Math.round(modifiedCodeFiles / Math.max(totalCodeFiles, 1) * 100)}%)\n`;
 
       if (minifiedJs.length + minifiedCss.length > 0) {
         output += `• Minified assets in WordPress.org: ${minifiedJs.length + minifiedCss.length} files\n`;
@@ -953,6 +1363,7 @@ export class WordPressOrgMCPServer {
    */
   private async handleCompareLocalWithSource(args: any) {
     const { local_path, wp_org_slug, prefer_repo = true, format = 'code-focused' } = args;
+    assertValidSlug(wp_org_slug);
 
     // First, try to find the repository if prefer_repo is true
     let sourcePath: string;
@@ -972,24 +1383,26 @@ export class WordPressOrgMCPServer {
               // Try to download from repository
               try {
                 const repoDownload = await this.repositoryExtractor.downloadRepository(repoInfo, wp_org_slug);
+                repoInfo = repoDownload.info;
                 sourcePath = repoDownload.path;
                 sourceType = 'repository';
               } catch {
                 // Try HTTP download as fallback
                 try {
                   const repoDownload = await this.repositoryExtractor.downloadRepositoryViaHttp(repoInfo, wp_org_slug);
+                  repoInfo = repoDownload.info;
                   sourcePath = repoDownload.path;
                   sourceType = 'repository';
                 } catch {
                   // Repository download failed, fall back to WordPress.org
-                  sourcePath = extracted.extractPath;
+                  sourcePath = await this.extractor.getPluginRoot(extracted);
                   sourceType = 'wordpress.org';
                   repoInfo = null;
                 }
               }
             } else {
               // No repository found, use WordPress.org version
-              sourcePath = extracted.extractPath;
+              sourcePath = await this.extractor.getPluginRoot(extracted);
               sourceType = 'wordpress.org';
             }
           } else {
@@ -1009,7 +1422,7 @@ export class WordPressOrgMCPServer {
         if (!extracted) {
           throw new McpError(ErrorCode.InternalError, `Failed to extract plugin: ${wp_org_slug}`);
         }
-        sourcePath = extracted.extractPath;
+        sourcePath = await this.extractor.getPluginRoot(extracted);
         sourceType = 'wordpress.org';
       }
     } else {
@@ -1022,12 +1435,15 @@ export class WordPressOrgMCPServer {
       if (!extracted) {
         throw new McpError(ErrorCode.InternalError, `Failed to extract plugin: ${wp_org_slug}`);
       }
-      sourcePath = extracted.extractPath;
+      sourcePath = await this.extractor.getPluginRoot(extracted);
       sourceType = 'wordpress.org';
     }
 
     // Now compare local plugin with the source
-    const comparison = await this.comparator.comparePlugins(local_path, sourcePath);
+    const comparison = await this.comparator.comparePlugins(local_path, sourcePath, {
+      local: 'Local',
+      remote: sourceType === 'repository' ? 'Repository' : 'WordPress.org'
+    });
 
     // Categorize files by type for code-focused analysis
     const codeFiles = {
@@ -1183,8 +1599,8 @@ export class WordPressOrgMCPServer {
 
       output += `• Total code files analyzed: ${totalCodeFiles}\n`;
       if (totalCodeFiles > 0) {
-        output += `• Code files identical: ${identicalCodeFiles} (${Math.round(identicalCodeFiles / totalCodeFiles * 100)}%)\n`;
-        output += `• Code files modified: ${modifiedCodeFiles} (${Math.round(modifiedCodeFiles / totalCodeFiles * 100)}%)\n`;
+        output += `• Code files identical: ${identicalCodeFiles} (${Math.round(identicalCodeFiles / Math.max(totalCodeFiles, 1) * 100)}%)\n`;
+        output += `• Code files modified: ${modifiedCodeFiles} (${Math.round(modifiedCodeFiles / Math.max(totalCodeFiles, 1) * 100)}%)\n`;
       }
 
       if (sourceType === 'repository') {
@@ -1238,6 +1654,3 @@ export class WordPressOrgMCPServer {
     console.error('WordPress.org MCP server running on stdio');
   }
 }
-
-const server = new WordPressOrgMCPServer();
-server.run().catch(console.error);
