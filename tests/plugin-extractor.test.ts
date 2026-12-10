@@ -62,6 +62,22 @@ describe('PluginExtractor', () => {
       await expect(extractor.extractPlugin('/path/to/test.zip', 'test-plugin'))
         .rejects.toThrow();
     });
+    it('should extract a specific version into its own directory', async () => {
+      mockYauzl.open.mockImplementation((zipPath: string, options: any, callback: any) => {
+        callback(new Error('stop after directory setup'), null);
+      });
+
+      await expect(extractor.extractPlugin('/path/to/test.zip', 'test-plugin', '1.2.3'))
+        .rejects.toThrow();
+
+      const stats = await fs.stat(path.join(testExtractDir, 'test-plugin@1.2.3'));
+      expect(stats.isDirectory()).toBe(true);
+    });
+
+    it('should reject unsafe versions', async () => {
+      await expect(extractor.extractPlugin('/path/to/test.zip', 'test-plugin', '../x'))
+        .rejects.toThrow('Invalid plugin version');
+    });
   });
 
   describe('getPluginFiles', () => {

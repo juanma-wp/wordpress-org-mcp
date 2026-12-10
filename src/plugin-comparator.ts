@@ -9,6 +9,14 @@ const IGNORED_DIRS = new Set(['.git', '.svn', 'node_modules']);
 /** Number of leading bytes inspected when deciding whether a file is binary. */
 const BINARY_SNIFF_BYTES = 8000;
 
+/** Names shown in the "---" (remote) and "+++" (local) lines of generated diffs. */
+export interface DiffLabels {
+  local: string;
+  remote: string;
+}
+
+const DEFAULT_LABELS: DiffLabels = { local: 'Local', remote: 'WordPress.org' };
+
 /**
  * Represents the comparison result for a single file between two plugin versions.
  * Contains the comparison status and optional diff information.
@@ -62,9 +70,14 @@ export class PluginComparator {
    * Analyzes all files in both directories and categorizes them as identical, different, or unique to one version.
    * @param localPluginPath - Absolute path to the local plugin directory
    * @param remotePluginPath - Absolute path to the remote plugin directory
+   * @param labels - Names shown in diff headers (default: "Local" and "WordPress.org")
    * @returns Complete comparison result with individual file analyses and summary statistics
    */
-  async comparePlugins(localPluginPath: string, remotePluginPath: string): Promise<PluginComparison> {
+  async comparePlugins(
+    localPluginPath: string,
+    remotePluginPath: string,
+    labels: DiffLabels = DEFAULT_LABELS
+  ): Promise<PluginComparison> {
     const localFiles = await this.getPluginFiles(localPluginPath);
     const remoteFiles = await this.getPluginFiles(remotePluginPath);
 
@@ -100,7 +113,7 @@ export class PluginComparator {
         });
         localOnly++;
       } else {
-        const comparison = await this.compareFiles(localFilePath, remoteFilePath, file);
+        const comparison = await this.compareFiles(localFilePath, remoteFilePath, file, labels);
         comparisons.push(comparison);
 
         if (comparison.status === 'identical') {
@@ -164,9 +177,15 @@ export class PluginComparator {
    * @param localPath - Absolute path to the local file
    * @param remotePath - Absolute path to the remote file
    * @param fileName - Relative filename for the comparison result
+   * @param labels - Names shown in the diff headers
    * @returns FileComparison object with status and optional diff
    */
-  private async compareFiles(localPath: string, remotePath: string, fileName: string): Promise<FileComparison> {
+  private async compareFiles(
+    localPath: string,
+    remotePath: string,
+    fileName: string,
+    labels: DiffLabels = DEFAULT_LABELS
+  ): Promise<FileComparison> {
     const [localBuffer, remoteBuffer] = await Promise.all([
       fs.readFile(localPath),
       fs.readFile(remotePath)
@@ -187,8 +206,8 @@ export class PluginComparator {
       fileName,
       remoteBuffer.toString('utf-8'),
       localBuffer.toString('utf-8'),
-      'WordPress.org',
-      'Local'
+      labels.remote,
+      labels.local
     );
     return { file: fileName, status: 'different', diff: fileDiff, localSize, remoteSize };
   }
@@ -258,6 +277,39 @@ export class PluginComparator {
     } catch {
       return undefined;
     }
+  }
+
+  /**
+   * Format a comparison between two released versions of a plugin as a changelog-style summary.
+   * Expects the comparison to have been made with the newer version as "local" and the older as "remote".
+   * @param comparison - Result of comparePlugins(toRoot, fromRoot)
+   * @param fromVersion - Older version
+   * @param toVersion - Newer version
+   * @returns Formatted summary listing changed, added and removed files
+   */
+  formatVersionSummary(comparison: PluginComparison, fromVersion: string, toVersion: string): string {
+    const { summary } = comparison;
+    const list = (status: FileComparison['status']) =>
+      comparison.files.filter(f => f.status === status).map(f => `- ${f.file}\n`).join('');
+
+    let output = `Changes from ${fromVersion} to ${toVersion}\n`;
+    output += `${'='.repeat(output.length - 1)}\n\n`;
+    output += `- Changed:   ${summary.different.toString().padStart(3)} files\n`;
+    output += `- Added:     ${summary.localOnly.toString().padStart(3)} files\n`;
+    output += `- Removed:   ${summary.remoteOnly.toString().padStart(3)} files\n`;
+    output += `- Unchanged: ${summary.identical.toString().padStart(3)} files\n\n`;
+
+    if (summary.different > 0) {
+      output += `Changed Files:\n${list('different')}\n`;
+    }
+    if (summary.localOnly > 0) {
+      output += `Added Files:\n${list('local_only')}\n`;
+    }
+    if (summary.remoteOnly > 0) {
+      output += `Removed Files:\n${list('remote_only')}\n`;
+    }
+
+    return output;
   }
 
   /**

@@ -355,4 +355,102 @@ describe('MCP Tool Functionality Integration', () => {
       ).rejects.toThrow();
     }, getTimeout(15000));
   });
+
+  describe('list_plugin_versions tool', () => {
+    test('should list released versions with the latest first', async () => {
+      const client = testClient.getClient();
+
+      const response = await retry(async () => {
+        return await callTool(client, 'list_plugin_versions', { slug: testPluginSlug });
+      }) as any;
+
+      const result = JSON.parse(response.content[0].text);
+      expect(result.slug).toBe(testPluginSlug);
+      expect(result.versions.length).toBeGreaterThan(1);
+      expect(result.versions[0]).toBe(result.latest);
+      expect(result.versions).not.toContain('trunk');
+    }, getTimeout(15000));
+
+    test('should fail for a non-existent plugin', async () => {
+      const client = testClient.getClient();
+
+      await expect(
+        callTool(client, 'list_plugin_versions', { slug: 'non-existent-plugin-xyz-123' })
+      ).rejects.toThrow();
+    }, getTimeout(15000));
+  });
+
+  describe('get_plugin_readme tool', () => {
+    test('should return all sections as plain text', async () => {
+      const client = testClient.getClient();
+
+      const response = await retry(async () => {
+        return await callTool(client, 'get_plugin_readme', { slug: testPluginSlug });
+      }) as any;
+
+      const text = response.content[0].text;
+      expect(text).toContain('## description');
+      expect(text).not.toMatch(/<p>/);
+    }, getTimeout(15000));
+
+    test('should fail for an unknown section and list the available ones', async () => {
+      const client = testClient.getClient();
+
+      await expect(
+        callTool(client, 'get_plugin_readme', { slug: testPluginSlug, section: 'no-such-section' })
+      ).rejects.toThrow(/Available sections/);
+    }, getTimeout(15000));
+  });
+
+  describe('compare_plugin_versions tool', () => {
+    test('should compare an older version with the latest', async () => {
+      const client = testClient.getClient();
+
+      const versionsResponse = await callTool(client, 'list_plugin_versions', { slug: testPluginSlug }) as any;
+      const { versions, latest } = JSON.parse(versionsResponse.content[0].text);
+      const older = versions[versions.length - 1];
+
+      const response = await callTool(client, 'compare_plugin_versions', {
+        slug: testPluginSlug,
+        from_version: older
+      }) as any;
+
+      const text = response.content[0].text;
+      expect(text).toContain(`Changes from ${older} to ${latest}`);
+      expect(text).toMatch(/Changed:\s+\d+ files/);
+    }, getTimeout(60000));
+
+    test('should return diffs labelled with both versions in detailed format', async () => {
+      const client = testClient.getClient();
+
+      const versionsResponse = await callTool(client, 'list_plugin_versions', { slug: testPluginSlug }) as any;
+      const { versions } = JSON.parse(versionsResponse.content[0].text);
+
+      const response = await callTool(client, 'compare_plugin_versions', {
+        slug: testPluginSlug,
+        from_version: versions[1],
+        to_version: versions[0],
+        format: 'detailed'
+      }) as any;
+
+      const comparison = JSON.parse(response.content[0].text);
+      expect(Array.isArray(comparison.files)).toBe(true);
+      comparison.files.filter((f: any) => f.diff).forEach((f: any) => {
+        expect(f.diff).toContain(`\t${versions[1]}`);
+        expect(f.diff).toContain(`\t${versions[0]}`);
+      });
+    }, getTimeout(60000));
+
+    test('should reject comparing a version with itself', async () => {
+      const client = testClient.getClient();
+
+      await expect(
+        callTool(client, 'compare_plugin_versions', {
+          slug: testPluginSlug,
+          from_version: '1.6',
+          to_version: '1.6'
+        })
+      ).rejects.toThrow();
+    }, getTimeout(15000));
+  });
 });
