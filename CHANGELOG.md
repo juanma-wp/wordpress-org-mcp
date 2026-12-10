@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 — 2026-12-10
 
 ### Added
 - `search_plugin_code`: search a plugin's code for text or a regular expression and get `file:line: text` matches. Works on the extracted copy, the latest version or a specific version, with case, extension and result-limit options.

@@ -1,6 +1,6 @@
 {
   "name": "wordpress-org-mcp-server",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "MCP server for WordPress.org plugin analysis and comparison",
   "main": "dist/index.js",
   "bin": {
@@ -27,7 +27,12 @@
     "test:watch": "jest --watch tests --testPathIgnorePatterns=tests/integration",
     "test:coverage": "jest --coverage tests --testPathIgnorePatterns=tests/integration"
   },
-  "keywords": ["mcp", "wordpress", "plugin", "analysis"],
+  "keywords": [
+    "mcp",
+    "wordpress",
+    "plugin",
+    "analysis"
+  ],
   "author": "JuanMa Garrido (https://github.com/juanma-wp)",
   "license": "MIT",
   "repository": {
