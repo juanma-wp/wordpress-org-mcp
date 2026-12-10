@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1 — 2026-12-10
+
+- Added the official MCP Registry package verification name and updated the package homepage to the documentation site.
+
 ## 1.2.0 — 2026-12-10
 
 ### Added

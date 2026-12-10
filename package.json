@@ -1,6 +1,7 @@
 {
   "name": "wordpress-org-mcp-server",
-  "version": "1.2.0",
+  "version": "1.2.1",
+  "mcpName": "io.github.juanma-wp/wordpress-org-mcp-server",
   "description": "MCP server for WordPress.org plugin analysis and comparison",
   "main": "dist/index.js",
   "bin": {
@@ -39,7 +40,7 @@
     "type": "git",
     "url": "https://github.com/juanma-wp/wordpress-org-mcp.git"
   },
-  "homepage": "https://github.com/juanma-wp/wordpress-org-mcp",
+  "homepage": "https://juanma-wp.github.io/wordpress-org-mcp/",
   "bugs": {
     "url": "https://github.com/juanma-wp/wordpress-org-mcp/issues"
   },

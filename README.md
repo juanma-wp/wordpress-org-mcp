@@ -2,11 +2,20 @@
 
 [![Tests](https://github.com/juanma-wp/wordpress-org-mcp/actions/workflows/test.yml/badge.svg)](https://github.com/juanma-wp/wordpress-org-mcp/actions/workflows/test.yml)
 
-[![npm version](https://badge.fury.io/js/wordpress-org-mcp-server.svg)](https://badge.fury.io/js/wordpress-org-mcp-server) [![npm downloads](https://img.shields.io/npm/dm/wordpress-org-mcp-server.svg)](https://www.npmjs.com/package/wordpress-org-mcp-server)
+[![npm version](https://img.shields.io/npm/v/wordpress-org-mcp-server.svg)](https://www.npmjs.com/package/wordpress-org-mcp-server) [![npm downloads](https://img.shields.io/npm/dm/wordpress-org-mcp-server.svg)](https://www.npmjs.com/package/wordpress-org-mcp-server)
 
 A Model Context Protocol (MCP) server that enables Claude Code to analyze, download, and compare [WordPress.org plugins](https://wordpress.org/plugins/) with your local plugins.
 
+**Project site:** [Use cases, setup guides, and examples](https://juanma-wp.github.io/wordpress-org-mcp/)
+
 **🔗 Repository:** [https://github.com/juanma-wp/wordpress-org-mcp](https://github.com/juanma-wp/wordpress-org-mcp)
+
+## What's new in 1.2
+
+- **Search plugin source:** `search_plugin_code` finds text or regular expressions and returns file and line numbers.
+- **Review security-sensitive changes:** `security_review` highlights potentially important changes between releases. Findings are heuristic and need manual review.
+
+See the [project site and setup guide](https://juanma-wp.github.io/wordpress-org-mcp/) for client instructions and practical examples.
 
 ## What's new in 1.1
 
@@ -35,8 +44,8 @@ See [CHANGELOG.md](https://github.com/juanma-wp/wordpress-org-mcp/blob/main/CHAN
 Requires Node.js 18 or later.
 
 ```bash
-# Register with Claude CLI
-claude mcp add wordpress-org npx wordpress-org-mcp-server
+# Register with Claude Code
+claude mcp add wordpress-org -- npx -y wordpress-org-mcp-server
 
 # Verify registration
 claude mcp list

@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Inspect WordPress.org plugins before you install or update them. Search plugin source, compare releases, and review security-sensitive changes with MCP.">
+  <title>WordPress Plugin Directory MCP</title>
+  <style>
+    :root { color-scheme: light; --ink: #17231d; --muted: #53645a; --green: #176b48; --lime: #d7f36a; --paper: #f7f8f2; --line: #dce3db; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    a { color: var(--green); }
+    .wrap { width: min(1120px, calc(100% - 40px)); margin: 0 auto; }
+    header { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 750; color: var(--ink); text-decoration: none; }
+    .mark { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--green); color: white; font-size: 15px; }
+    nav { display: flex; gap: 24px; align-items: center; font-size: 14px; }
+    nav a { text-decoration: none; color: var(--muted); }
+    .hero { display: grid; grid-template-columns: 1.1fr .9fr; gap: 50px; align-items: center; padding: 74px 0 86px; }
+    .eyebrow { color: var(--green); font-size: 12px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; }
+    h1 { margin: 14px 0 18px; max-width: 720px; font-size: clamp(42px, 6vw, 72px); letter-spacing: -.055em; line-height: 1.02; }
+    .lead { max-width: 620px; color: var(--muted); font-size: 19px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+    .button { display: inline-flex; align-items: center; justify-content: center; min-height: 46px; padding: 0 18px; border: 1px solid var(--green); border-radius: 9px; background: var(--green); color: white; font-weight: 700; text-decoration: none; }
+    .button.secondary { background: transparent; color: var(--green); }
+    .terminal { overflow: hidden; border: 1px solid #263d32; border-radius: 14px; background: #10251c; box-shadow: 0 24px 70px #193c2924; }
+    .terminal-top { padding: 13px 17px; color: #b6c8bc; border-bottom: 1px solid #294336; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .terminal pre { overflow-x: auto; margin: 0; padding: 23px 20px; color: #ecf7ef; font: 13px/1.75 ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .terminal .prompt { color: var(--lime); }
+    .terminal .comment { color: #89a697; }
+    .strip { padding: 20px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); color: var(--muted); font-size: 14px; }
+    .strip strong { color: var(--ink); }
+    section { padding: 76px 0; }
+    h2 { margin: 0 0 12px; font-size: clamp(30px, 4vw, 44px); letter-spacing: -.04em; line-height: 1.12; }
+    .section-lead { max-width: 700px; margin: 0 0 32px; color: var(--muted); font-size: 17px; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .card { padding: 23px; border: 1px solid var(--line); border-radius: 13px; background: #fff; }
+    .card .number { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: #eef5e5; color: var(--green); font-weight: 800; }
+    h3 { margin: 13px 0 7px; font-size: 19px; letter-spacing: -.02em; }
+    .card p { margin: 0; color: var(--muted); font-size: 14px; }
+    .tools { background: #edf2eb; }
+    .tool-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px 24px; margin-top: 28px; }
+    .tool { padding: 13px 0; border-bottom: 1px solid #d5dfd5; }
+    .tool code { color: var(--green); font-weight: 750; }
+    .tool span { display: block; color: var(--muted); font-size: 14px; }
+    .cta { padding: 38px; border-radius: 16px; background: var(--green); color: #fff; }
+    .cta h2 { max-width: 650px; }
+    .cta p { max-width: 650px; color: #dcece3; }
+    .cta .button { border-color: var(--lime); background: var(--lime); color: #1d3628; }
+    footer { display: flex; justify-content: space-between; gap: 20px; padding: 28px 0; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+    @media (max-width: 760px) { .hero { grid-template-columns: 1fr; gap: 30px; padding: 48px 0 60px; } .grid { grid-template-columns: 1fr; } .tool-list { grid-template-columns: 1fr; } nav { gap: 12px; } nav a:nth-child(2) { display: none; } footer { flex-direction: column; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <a class="brand" href="./"><span class="mark" aria-hidden="true">W</span><span>Plugin Directory MCP</span></a>
+      <nav aria-label="Main navigation"><a href="#use-cases">Use cases</a><a href="#tools">Tools</a><a href="setup.html">Setup guide</a><a href="https://github.com/juanma-wp/wordpress-org-mcp">GitHub ↗</a></nav>
+    </header>
+    <main>
+      <section class="hero">
+        <div>
+          <div class="eyebrow">For developers and coding agents</div>
+          <h1>Know what a plugin update changes.</h1>
+          <p class="lead">Search, inspect, and compare WordPress.org plugins from your MCP client. Review a release before you install it, or trace how a plugin implements a feature.</p>
+          <div class="actions"><a class="button" href="setup.html">Install the MCP server</a><a class="button secondary" href="https://github.com/juanma-wp/wordpress-org-mcp#available-tools">Browse all tools</a></div>
+        </div>
+        <div class="terminal" aria-label="Example prompt and response">
+          <div class="terminal-top">Ask your coding agent</div>
+          <pre><span class="prompt">›</span> Review contact-form-7 from 6.2.4
+  and explain what changed.
+
+<span class="comment">security_review</span>
+6 files with security-relevant changes
+
+<span class="comment">Potential hardening</span>
+admin/includes/ajax-actions.php
+  Added a capability check
+
+<span class="comment">Review manually</span>
+includes/…
+  Sanitization call removed</pre>
+        </div>
+      </section>
+      <div class="strip"><strong>Works locally over MCP stdio.</strong> The agent downloads public plugin releases from WordPress.org into its local cache. No WordPress credentials required.</div>
+      <section id="use-cases">
+        <div class="eyebrow">Practical workflows</div>
+        <h2>Three useful ways to use it</h2>
+        <p class="section-lead">Give your agent a plugin slug and a question. It handles the downloads, file matching, and source search.</p>
+        <div class="grid">
+          <article class="card"><span class="number">01</span><h3>Check an update before installing</h3><p>Compare two released versions and ask for a heuristic security review of the changed PHP code.</p></article>
+          <article class="card"><span class="number">02</span><h3>Find how a plugin does something</h3><p>Search source for hooks, REST routes, AJAX handlers, or a function name, with file and line numbers.</p></article>
+          <article class="card"><span class="number">03</span><h3>Audit a modified copy</h3><p>Compare your local plugin with the WordPress.org release and inspect the differences in a specific file.</p></article>
+        </div>
+      </section>
+      <section class="tools" id="tools">
+        <div class="eyebrow">Included tools</div>
+        <h2>From plugin lookup to source review</h2>
+        <div class="tool-list">
+          <div class="tool"><code>search_plugins</code><span>Find plugins by keyword.</span></div>
+          <div class="tool"><code>get_plugin_info</code><span>Read directory metadata and release details.</span></div>
+          <div class="tool"><code>download_plugin</code><span>Download a release ZIP.</span></div>
+          <div class="tool"><code>extract_plugin</code><span>Extract a release into the local cache.</span></div>
+          <div class="tool"><code>list_plugin_files</code><span>Browse files, optionally by extension.</span></div>
+          <div class="tool"><code>read_plugin_file</code><span>Read a file from an extracted plugin.</span></div>
+          <div class="tool"><code>search_plugin_code</code><span>Search source text or regular expressions.</span></div>
+          <div class="tool"><code>compare_plugins</code><span>Compare a local plugin with WordPress.org.</span></div>
+          <div class="tool"><code>get_file_diff</code><span>Compare one local file with its published copy.</span></div>
+          <div class="tool"><code>list_plugin_versions</code><span>List published releases, newest first.</span></div>
+          <div class="tool"><code>get_plugin_readme</code><span>Read plugin description, FAQ, and changelog.</span></div>
+          <div class="tool"><code>compare_plugin_versions</code><span>Compare files and diffs between two releases.</span></div>
+          <div class="tool"><code>security_review</code><span>Flag security-sensitive changes for manual review.</span></div>
+        </div>
+        <p class="section-lead" style="margin-top:24px">Security findings are heuristics, not confirmed vulnerabilities. Always review the source and test updates in your own environment.</p>
+      </section>
+      <section>
+        <div class="cta">
+          <div class="eyebrow" style="color:var(--lime)">Get started</div>
+          <h2>Connect it to the coding agent you already use.</h2>
+          <p>Requires Node.js 18 or later. Setup examples for Claude Code, Claude Desktop, and Cursor are in the guide.</p>
+          <a class="button" href="setup.html">Open the setup guide</a>
+        </div>
+      </section>
+    </main>
+    <footer><span>Open source · MIT license · WordPress Plugin Directory MCP Server</span><span><a href="https://github.com/juanma-wp/wordpress-org-mcp">GitHub</a> · <a href="https://www.npmjs.com/package/wordpress-org-mcp-server">npm</a> · <a href="https://github.com/juanma-wp/wordpress-org-mcp/blob/main/CHANGELOG.md">Changelog</a></span></footer>
+  </div>
+</body>
+</html>

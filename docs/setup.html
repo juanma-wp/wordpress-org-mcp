@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Install WordPress Plugin Directory MCP Server in Claude Code, Claude Desktop, or Cursor.">
+  <title>Setup guide · WordPress Plugin Directory MCP</title>
+  <style>
+    :root { --ink:#17231d; --muted:#53645a; --green:#176b48; --paper:#f7f8f2; --line:#dce3db; }
+    * { box-sizing:border-box; } body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.65 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; }
+    .wrap { width:min(820px,calc(100% - 40px)); margin:0 auto; } header { padding:24px 0; border-bottom:1px solid var(--line); }
+    header a { color:var(--green); text-decoration:none; font-weight:750; } main { padding:54px 0 80px; }
+    h1 { margin:0 0 12px; font-size:clamp(38px,6vw,58px); letter-spacing:-.05em; line-height:1.04; }
+    h2 { margin:42px 0 8px; font-size:27px; letter-spacing:-.03em; } p { color:var(--muted); }
+    .note { padding:16px 18px; border-left:4px solid var(--green); background:#eaf1e9; color:#34483a; }
+    pre { overflow:auto; padding:18px 20px; border-radius:10px; background:#10251c; color:#ecf7ef; font:13px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace; }
+    code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; } .inline { padding:2px 5px; background:#e9eee7; border-radius:4px; color:#214c36; }
+    li { margin:7px 0; color:var(--muted); } a { color:var(--green); } footer { padding:24px 0; border-top:1px solid var(--line); color:var(--muted); font-size:13px; }
+  </style>
+</head>
+<body><div class="wrap">
+  <header><a href="./">← WordPress Plugin Directory MCP</a></header>
+  <main>
+    <h1>Install the MCP server</h1>
+    <p>Connect the server to a coding agent, then ask questions about WordPress.org plugins in plain language.</p>
+    <div class="note"><strong>Prerequisites:</strong> Node.js 18 or later and an MCP-compatible client. The server uses stdio and needs internet access to fetch public plugin releases. No API key or WordPress login is required.</div>
+
+    <h2>Claude Code</h2>
+    <p>Run this in a terminal. Claude Code saves the server in your local MCP configuration.</p>
+    <pre><code>claude mcp add wordpress-org -- npx -y wordpress-org-mcp-server</code></pre>
+    <p>Check the connection with <code class="inline">claude mcp list</code>. Inside Claude Code, use <code class="inline">/mcp</code> to inspect server status.</p>
+
+    <h2>Claude Desktop</h2>
+    <p>Open Claude Desktop’s MCP configuration file. Add the <code class="inline">wordpress-org</code> entry inside the existing <code class="inline">mcpServers</code> object, keeping any other configured servers.</p>
+    <ul><li>macOS: <code>~/Library/Application Support/Claude/claude_desktop_config.json</code></li><li>Windows: <code>%APPDATA%\Claude\claude_desktop_config.json</code></li><li>Linux: <code>~/.config/Claude/claude_desktop_config.json</code></li></ul>
+    <pre><code>{
+  "mcpServers": {
+    "wordpress-org": {
+      "command": "npx",
+      "args": ["-y", "wordpress-org-mcp-server"]
+    }
+  }
+}</code></pre>
+    <p>Save the file and restart Claude Desktop. If your config already has an <code class="inline">mcpServers</code> key, merge the server entry instead of replacing the whole file.</p>
+
+    <h2>Cursor</h2>
+    <p>Create or edit <code class="inline">.cursor/mcp.json</code> in your project for project-specific tools, or use Cursor’s MCP settings for a user-level server.</p>
+    <pre><code>{
+  "mcpServers": {
+    "wordpress-org": {
+      "command": "npx",
+      "args": ["-y", "wordpress-org-mcp-server"]
+    }
+  }
+}</code></pre>
+    <p>Approve the project server in Cursor’s MCP settings when prompted.</p>
+
+    <h2>Try these prompts</h2>
+    <ul>
+      <li>Compare my local plugin at <code>/path/to/plugin</code> with the WordPress.org release.</li>
+      <li>What changed in <code>hello-dolly</code> between versions 1.6 and 1.7.2?</li>
+      <li>Search <code>contact-form-7</code> for <code>wp_ajax_</code> in PHP files.</li>
+      <li>Run a heuristic security review of <code>contact-form-7</code> from version 6.2.4 to the latest.</li>
+    </ul>
+    <h2>What it can access</h2>
+    <p>The server fetches plugin ZIP files and metadata from WordPress.org, then stores them in its local cache. It can read local plugin directories when you invoke comparison tools with a local path. Use those tools only with directories you intend your MCP client to expose.</p>
+    <p>See the <a href="https://github.com/juanma-wp/wordpress-org-mcp#available-tools">full tool reference</a> and <a href="https://github.com/juanma-wp/wordpress-org-mcp/blob/main/CHANGELOG.md">changelog</a>.</p>
+  </main>
+  <footer>Open source under the MIT license · <a href="https://github.com/juanma-wp/wordpress-org-mcp">GitHub repository</a></footer>
+</div></body>
+</html>
