@@ -4,6 +4,7 @@ import * as path from 'path';
 import { createWriteStream } from 'fs';
 import { pipeline } from 'stream/promises';
 import { SystemPaths } from './system-paths.js';
+import { assertValidSlug, resolveWithin } from './validation.js';
 
 /**
  * Represents a plugin that has been extracted from a ZIP file.
@@ -52,9 +53,11 @@ export class PluginExtractor {
    * @param zipPath - Absolute path to the ZIP file to extract
    * @param slug - Plugin slug identifier for naming the extraction directory
    * @returns ExtractedPlugin object with extraction details, or null if extraction fails
-   * @throws Error if ZIP file cannot be opened or extraction fails
+   * @throws Error if the slug is invalid, the ZIP cannot be opened, an entry escapes the
+   *         extraction directory, or extraction fails
    */
   async extractPlugin(zipPath: string, slug: string): Promise<ExtractedPlugin | null> {
+    assertValidSlug(slug);
     await this.ensureExtractDir();
 
     const extractPath = path.join(this.extractDir, slug);
@@ -85,9 +88,17 @@ export class PluginExtractor {
         zipfile.readEntry();
 
         zipfile.on('entry', (entry) => {
+          // Refuse entries like "../../evil.php" that would land outside extractPath
+          const targetPath = resolveWithin(extractPath, entry.fileName);
+          if (!targetPath) {
+            zipfile.close();
+            reject(new Error(`Unsafe path in ZIP file: ${entry.fileName}`));
+            return;
+          }
+
           if (/\/$/.test(entry.fileName)) {
             // Directory entry
-            const dirPath = path.join(extractPath, entry.fileName);
+            const dirPath = targetPath;
             fs.mkdir(dirPath, { recursive: true }).then(() => {
               zipfile.readEntry();
             }).catch(reject);
@@ -104,7 +115,7 @@ export class PluginExtractor {
                 return;
               }
 
-              const filePath = path.join(extractPath, entry.fileName);
+              const filePath = targetPath;
               const dir = path.dirname(filePath);
 
               fs.mkdir(dir, { recursive: true }).then(() => {
@@ -166,17 +177,40 @@ export class PluginExtractor {
    * Read the contents of a specific file from an extracted plugin.
    * @param extractedPlugin - The extracted plugin containing the file
    * @param filePath - Relative path to the file within the plugin directory
-   * @returns File contents as a string, or null if file cannot be read
+   * @returns File contents as a string, or null if file cannot be read or is outside the plugin
    */
   async readPluginFile(extractedPlugin: ExtractedPlugin, filePath: string): Promise<string | null> {
     try {
-      const fullPath = path.join(extractedPlugin.extractPath, filePath);
+      const fullPath = resolveWithin(extractedPlugin.extractPath, filePath);
+      if (!fullPath) {
+        return null;
+      }
       const content = await fs.readFile(fullPath, 'utf-8');
       return content;
     } catch (error) {
       console.error(`Error reading file ${filePath}:`, error);
       return null;
     }
+  }
+
+  /**
+   * Get the directory that holds the plugin's own files.
+   * WordPress.org ZIPs wrap everything in a top-level folder named after the slug
+   * (e.g. "hello-dolly/hello.php"), so the real root is usually extractPath/slug.
+   * @param extractedPlugin - The extracted plugin
+   * @returns extractPath/slug if that folder exists, otherwise extractPath
+   */
+  async getPluginRoot(extractedPlugin: ExtractedPlugin): Promise<string> {
+    const nested = path.join(extractedPlugin.extractPath, extractedPlugin.slug);
+    try {
+      const stats = await fs.stat(nested);
+      if (stats.isDirectory()) {
+        return nested;
+      }
+    } catch {
+      // No nested folder: files live directly in extractPath
+    }
+    return extractedPlugin.extractPath;
   }
 
   /**
