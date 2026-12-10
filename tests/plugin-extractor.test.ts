@@ -10,8 +10,8 @@ jest.doMock('yauzl', () => mockYauzl);
 
 describe('PluginExtractor', () => {
   let extractor: PluginExtractor;
-  const testExtractDir = path.join(process.cwd(), 'test-extracted');
-  const testFixturesDir = path.join(process.cwd(), 'test-fixtures');
+  const testExtractDir = path.join(process.cwd(), 'test-extracted-extractor');
+  const testFixturesDir = path.join(process.cwd(), 'test-fixtures-extractor');
 
   beforeEach(() => {
     extractor = new PluginExtractor(testExtractDir);
@@ -218,7 +218,7 @@ describe('PluginExtractor', () => {
       const outside = path.join(testFixturesDir, 'keep-me');
       await fs.mkdir(outside, { recursive: true });
 
-      await expect(extractor.extractPlugin('/path/to/test.zip', '../test-fixtures/keep-me'))
+      await expect(extractor.extractPlugin('/path/to/test.zip', '../test-fixtures-extractor/keep-me'))
         .rejects.toThrow('Invalid plugin slug');
 
       const stats = await fs.stat(outside);

@@ -23,8 +23,8 @@ coverage/
 wp-plugins-cache/
 wp-plugins-extracted/
 test-cache/
-test-extracted/
-test-fixtures/
+test-extracted*/
+test-fixtures*/
 
 # IDE
 .vscode/
