@@ -483,11 +483,10 @@ export class WordPressOrgMCPServer {
     }
 
     const remoteRoot = await this.extractor.getPluginRoot(extracted);
-    const comparison = await this.comparator.comparePlugins(local_path, remoteRoot);
-    const fileComparison = comparison.files.find(f => f.file === file_path);
+    const fileComparison = await this.comparator.compareFile(local_path, remoteRoot, file_path);
 
     if (!fileComparison) {
-      throw new McpError(ErrorCode.InvalidRequest, `File not found in comparison: ${file_path}`);
+      throw new McpError(ErrorCode.InvalidRequest, `File not found in either plugin: ${file_path}`);
     }
 
     return {

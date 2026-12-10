@@ -1,6 +1,13 @@
 import * as diff from 'diff';
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { resolveWithin } from './validation.js';
+
+/** Directories that are never part of a distributed plugin and are skipped when walking. */
+const IGNORED_DIRS = new Set(['.git', '.svn', 'node_modules']);
+
+/** Number of leading bytes inspected when deciding whether a file is binary. */
+const BINARY_SNIFF_BYTES = 8000;
 
 /**
  * Represents the comparison result for a single file between two plugin versions.
@@ -61,6 +68,8 @@ export class PluginComparator {
     const localFiles = await this.getPluginFiles(localPluginPath);
     const remoteFiles = await this.getPluginFiles(remotePluginPath);
 
+    const localSet = new Set(localFiles);
+    const remoteSet = new Set(remoteFiles);
     const allFiles = new Set([...localFiles, ...remoteFiles]);
     const comparisons: FileComparison[] = [];
 
@@ -73,8 +82,8 @@ export class PluginComparator {
       const localFilePath = path.join(localPluginPath, file);
       const remoteFilePath = path.join(remotePluginPath, file);
 
-      const localExists = localFiles.includes(file);
-      const remoteExists = remoteFiles.includes(file);
+      const localExists = localSet.has(file);
+      const remoteExists = remoteSet.has(file);
 
       if (!localExists) {
         comparisons.push({
@@ -133,6 +142,9 @@ export class PluginComparator {
           const relativePath = path.relative(basePath, fullPath);
 
           if (entry.isDirectory()) {
+            if (IGNORED_DIRS.has(entry.name)) {
+              continue;
+            }
             await walkDir(fullPath, basePath);
           } else {
             files.push(relativePath);
@@ -155,47 +167,82 @@ export class PluginComparator {
    * @returns FileComparison object with status and optional diff
    */
   private async compareFiles(localPath: string, remotePath: string, fileName: string): Promise<FileComparison> {
+    const [localBuffer, remoteBuffer] = await Promise.all([
+      fs.readFile(localPath),
+      fs.readFile(remotePath)
+    ]);
+    const localSize = localBuffer.length;
+    const remoteSize = remoteBuffer.length;
+
+    if (localBuffer.equals(remoteBuffer)) {
+      return { file: fileName, status: 'identical', localSize, remoteSize };
+    }
+
+    // Binary files cannot be meaningfully diffed as text: report the difference only.
+    if (this.isBinary(localBuffer) || this.isBinary(remoteBuffer)) {
+      return { file: fileName, status: 'different', localSize, remoteSize };
+    }
+
+    const fileDiff = diff.createPatch(
+      fileName,
+      remoteBuffer.toString('utf-8'),
+      localBuffer.toString('utf-8'),
+      'WordPress.org',
+      'Local'
+    );
+    return { file: fileName, status: 'different', diff: fileDiff, localSize, remoteSize };
+  }
+
+  /**
+   * Compare a single file between a local and a remote plugin directory without walking either tree.
+   * @param localPluginPath - Absolute path to the local plugin directory
+   * @param remotePluginPath - Absolute path to the remote plugin directory
+   * @param relativePath - Path of the file relative to both plugin roots
+   * @returns FileComparison, or null if the path escapes a plugin directory or exists on neither side
+   */
+  async compareFile(localPluginPath: string, remotePluginPath: string, relativePath: string): Promise<FileComparison | null> {
+    const localFilePath = resolveWithin(localPluginPath, relativePath);
+    const remoteFilePath = resolveWithin(remotePluginPath, relativePath);
+    if (!localFilePath || !remoteFilePath) {
+      return null;
+    }
+
+    const [localExists, remoteExists] = await Promise.all([
+      this.isFile(localFilePath),
+      this.isFile(remoteFilePath)
+    ]);
+
+    if (localExists && remoteExists) {
+      return this.compareFiles(localFilePath, remoteFilePath, relativePath);
+    }
+    if (localExists) {
+      return { file: relativePath, status: 'local_only', localSize: await this.getFileSize(localFilePath) };
+    }
+    if (remoteExists) {
+      return { file: relativePath, status: 'remote_only', remoteSize: await this.getFileSize(remoteFilePath) };
+    }
+    return null;
+  }
+
+  /**
+   * Heuristic binary detection: a NUL byte in the first few KB means the file is not text.
+   * @param buffer - File contents
+   * @returns True if the buffer looks binary
+   */
+  private isBinary(buffer: Buffer): boolean {
+    return buffer.subarray(0, BINARY_SNIFF_BYTES).includes(0);
+  }
+
+  /**
+   * Check whether a path points to an existing regular file.
+   * @param filePath - Absolute path to check
+   * @returns True if the path is a regular file
+   */
+  private async isFile(filePath: string): Promise<boolean> {
     try {
-      const [localContent, remoteContent] = await Promise.all([
-        fs.readFile(localPath, 'utf-8'),
-        fs.readFile(remotePath, 'utf-8')
-      ]);
-
-      const [localSize, remoteSize] = await Promise.all([
-        this.getFileSize(localPath),
-        this.getFileSize(remotePath)
-      ]);
-
-      if (localContent === remoteContent) {
-        return {
-          file: fileName,
-          status: 'identical',
-          localSize,
-          remoteSize
-        };
-      } else {
-        const fileDiff = diff.createPatch(fileName, remoteContent, localContent, 'WordPress.org', 'Local');
-        return {
-          file: fileName,
-          status: 'different',
-          diff: fileDiff,
-          localSize,
-          remoteSize
-        };
-      }
-    } catch (error) {
-      // Handle binary files or read errors
-      const [localSize, remoteSize] = await Promise.all([
-        this.getFileSize(localPath),
-        this.getFileSize(remotePath)
-      ]);
-
-      return {
-        file: fileName,
-        status: localSize === remoteSize ? 'identical' : 'different',
-        localSize,
-        remoteSize
-      };
+      return (await fs.stat(filePath)).isFile();
+    } catch {
+      return false;
     }
   }
 
