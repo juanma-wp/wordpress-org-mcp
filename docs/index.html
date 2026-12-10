@@ -67,23 +67,24 @@
         </div>
         <div class="terminal" aria-label="Example prompt and response">
           <div class="terminal-top">Ask your coding agent</div>
-          <pre><span class="prompt">›</span> Compare my plugin at ./my-plugin with
-  WooCommerce and Easy Digital Downloads.
-  Summarize feature overlap and differences
-  in how they handle checkout.
+          <pre><span class="prompt">›</span> Compare my JWT plugin with
+  jwt-authentication-for-wp-rest-api and jwt-auth.
+  Compare the features and inspect how each
+  implements token creation and validation.
 
-<span class="comment">Plugin readmes + source search + file diffs</span>
-Feature overlap
-  Product catalog, cart, checkout
+<span class="comment">Readmes + plugin source + file diffs</span>
+Feature comparison
+  Token lifecycle, refresh, sessions, …
 
-Implementation differences
-  WooCommerce: …
-  Easy Digital Downloads: …
+Code comparison
+  Token creation: …
+  Validation and REST hooks: …
 
-<span class="comment">Compared against your local plugin</span>
-./my-plugin: …</pre>
+<span class="comment">Your local plugin vs. two directory plugins</span>
+jwt-auth-pro-wp-rest-api: …</pre>
         </div>
       </section>
+      <div class="strip"><strong>Why this exists:</strong> it began with a real comparison of a JWT plugin in development against existing WordPress.org plugins, looking at both features and code. <a href="https://juanma.codes/2025/09/25/my-first-mcp-server-wordpress-plugin-directory-for-llms/">Read the original case study ↗</a></div>
       <div class="strip"><strong>Works locally over MCP stdio.</strong> The agent downloads public plugin releases from WordPress.org into its local cache. No WordPress credentials required.</div>
       <section id="use-cases">
         <div class="eyebrow">Practical workflows</div>
