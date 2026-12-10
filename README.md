@@ -1,9 +1,6 @@
 # WordPress Plugin Directory MCP Server
 
-[![Tests](https://github.com/juanma-wp/wordpress-org-mcp/actions/workflows/test.yml/badge.svg)](https://github.com/juanma-wp/wordpress-org-mcp/actions/workflows/test.yml)
-
-[![Glama score](https://glama.ai/mcp/servers/juanma-wp/wordpress-org-mcp/badges/score.svg)](https://glama.ai/mcp/servers/juanma-wp/wordpress-org-mcp)
-
+[![Tests](https://github.com/juanma-wp/wordpress-org-mcp/actions/workflows/test.yml/badge.svg)](https://github.com/juanma-wp/wordpress-org-mcp/actions/workflows/test.yml) [![Glama score](https://glama.ai/mcp/servers/juanma-wp/wordpress-org-mcp/badges/score.svg)](https://glama.ai/mcp/servers/juanma-wp/wordpress-org-mcp)
 [![npm version](https://img.shields.io/npm/v/wordpress-org-mcp-server.svg)](https://www.npmjs.com/package/wordpress-org-mcp-server) [![npm downloads](https://img.shields.io/npm/dm/wordpress-org-mcp-server.svg)](https://www.npmjs.com/package/wordpress-org-mcp-server)
 
 A Model Context Protocol (MCP) server that enables Claude Code to analyze, download, and compare [WordPress.org plugins](https://wordpress.org/plugins/) with your local plugins.
