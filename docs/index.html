@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Inspect WordPress.org plugins before you install or update them. Search plugin source, compare releases, and review security-sensitive changes with MCP.">
+  <meta name="description" content="Compare your WordPress plugin with existing alternatives: explore feature coverage, inspect source code, and find implementation differences with MCP.">
   <title>WordPress Plugin Directory MCP</title>
   <style>
     :root { color-scheme: light; --ink: #17231d; --muted: #53645a; --green: #176b48; --lime: #d7f36a; --paper: #f7f8f2; --line: #dce3db; }
@@ -61,36 +61,38 @@
       <section class="hero">
         <div>
           <div class="eyebrow">For developers and coding agents</div>
-          <h1>Know what a plugin update changes.</h1>
-          <p class="lead">Search, inspect, and compare WordPress.org plugins from your MCP client. Review a release before you install it, or trace how a plugin implements a feature.</p>
+          <h1>Build your plugin with the alternatives in view.</h1>
+          <p class="lead">Compare the features and code of your local WordPress plugin with existing plugins. Ask your coding agent to explore what they offer, how they implement it, and where your project can stand apart.</p>
           <div class="actions"><a class="button" href="setup.html">Install the MCP server</a><a class="button secondary" href="https://github.com/juanma-wp/wordpress-org-mcp#available-tools">Browse all tools</a></div>
         </div>
         <div class="terminal" aria-label="Example prompt and response">
           <div class="terminal-top">Ask your coding agent</div>
-          <pre><span class="prompt">›</span> Review contact-form-7 from 6.2.4
-  and explain what changed.
+          <pre><span class="prompt">›</span> Compare my plugin at ./my-plugin with
+  WooCommerce and Easy Digital Downloads.
+  Summarize feature overlap and differences
+  in how they handle checkout.
 
-<span class="comment">security_review</span>
-6 files with security-relevant changes
+<span class="comment">Plugin readmes + source search + file diffs</span>
+Feature overlap
+  Product catalog, cart, checkout
 
-<span class="comment">Potential hardening</span>
-admin/includes/ajax-actions.php
-  Added a capability check
+Implementation differences
+  WooCommerce: …
+  Easy Digital Downloads: …
 
-<span class="comment">Review manually</span>
-includes/…
-  Sanitization call removed</pre>
+<span class="comment">Compared against your local plugin</span>
+./my-plugin: …</pre>
         </div>
       </section>
       <div class="strip"><strong>Works locally over MCP stdio.</strong> The agent downloads public plugin releases from WordPress.org into its local cache. No WordPress credentials required.</div>
       <section id="use-cases">
         <div class="eyebrow">Practical workflows</div>
-        <h2>Three useful ways to use it</h2>
-        <p class="section-lead">Give your agent a plugin slug and a question. It handles the downloads, file matching, and source search.</p>
+        <h2>Understand the plugins in your space</h2>
+        <p class="section-lead">Give your agent your local plugin path, a few WordPress.org slugs, and the feature you care about. It can read plugin documentation, inspect implementation, and compare files.</p>
         <div class="grid">
-          <article class="card"><span class="number">01</span><h3>Check an update before installing</h3><p>Compare two released versions and ask for a heuristic security review of the changed PHP code.</p></article>
-          <article class="card"><span class="number">02</span><h3>Find how a plugin does something</h3><p>Search source for hooks, REST routes, AJAX handlers, or a function name, with file and line numbers.</p></article>
-          <article class="card"><span class="number">03</span><h3>Audit a modified copy</h3><p>Compare your local plugin with the WordPress.org release and inspect the differences in a specific file.</p></article>
+          <article class="card"><span class="number">01</span><h3>Map feature overlap</h3><p>Read the alternatives’ descriptions and changelogs, then ask your agent to summarize shared features, gaps, and differentiators.</p></article>
+          <article class="card"><span class="number">02</span><h3>Compare implementation choices</h3><p>Search for hooks, REST routes, AJAX handlers, or a feature’s code path across your plugin and public alternatives.</p></article>
+          <article class="card"><span class="number">03</span><h3>Inspect the exact differences</h3><p>Compare your local files with a published plugin and open focused diffs to understand how each approach works.</p></article>
         </div>
       </section>
       <section class="tools" id="tools">

@@ -6,6 +6,8 @@
 
 A Model Context Protocol (MCP) server that enables Claude Code to analyze, download, and compare [WordPress.org plugins](https://wordpress.org/plugins/) with your local plugins.
 
+One useful workflow is comparing a plugin you are building with existing alternatives: ask your coding agent to summarize feature overlap from plugin readmes, inspect how each project implements a feature, and compare the relevant source files. Feature assessments are synthesized by the agent from available documentation and code; they are not a built-in scoring system.
+
 **Project site:** [Use cases, setup guides, and examples](https://juanma-wp.github.io/wordpress-org-mcp/)
 
 **🔗 Repository:** [https://github.com/juanma-wp/wordpress-org-mcp](https://github.com/juanma-wp/wordpress-org-mcp)
