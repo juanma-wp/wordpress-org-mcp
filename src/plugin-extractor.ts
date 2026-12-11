@@ -5,6 +5,7 @@ import { createWriteStream } from 'fs';
 import { pipeline } from 'stream/promises';
 import { SystemPaths } from './system-paths.js';
 import { assertValidSlug, assertValidVersion, resolveWithin } from './validation.js';
+import { RE2 } from 're2-wasm';
 
 /** Directories that never hold plugin source worth searching. */
 const SEARCH_IGNORED_DIRS = new Set(['.git', '.svn', 'node_modules']);
@@ -103,7 +104,8 @@ export class PluginExtractor {
     }
     await this.ensureExtractDir();
 
-    const extractPath = path.join(this.extractDir, version ? `${slug}@${version}` : slug);
+    const extractPath = resolveWithin(this.extractDir, version ? `${slug}@${version}` : slug);
+    if (!extractPath) throw new Error('Unsafe extraction path');
 
     // Clean up existing extraction
     try {
@@ -199,12 +201,14 @@ export class PluginExtractor {
       const entries = await fs.readdir(dir, { withFileTypes: true });
 
       for (const entry of entries) {
-        const fullPath = path.join(dir, entry.name);
+        const relative = path.relative(extractedPlugin.extractPath, dir);
+        const fullPath = resolveWithin(extractedPlugin.extractPath, relative ? `${relative}${path.sep}${entry.name}` : entry.name);
+        if (!fullPath) throw new Error('Unsafe plugin entry path');
         const relativePath = path.relative(extractedPlugin.extractPath, fullPath);
 
         if (entry.isDirectory()) {
           await walkDir(fullPath);
-        } else {
+        } else if (entry.isFile()) {
           if (!extension || path.extname(entry.name) === extension) {
             files.push(relativePath);
           }
@@ -231,7 +235,7 @@ export class PluginExtractor {
       const content = await fs.readFile(fullPath, 'utf-8');
       return content;
     } catch (error) {
-      console.error(`Error reading file ${filePath}:`, error);
+      console.error('Error reading plugin file', { filePath, error });
       return null;
     }
   }
@@ -244,7 +248,8 @@ export class PluginExtractor {
    * @returns extractPath/slug if that folder exists, otherwise extractPath
    */
   async getPluginRoot(extractedPlugin: ExtractedPlugin): Promise<string> {
-    const nested = path.join(extractedPlugin.extractPath, extractedPlugin.slug);
+    const nested = resolveWithin(extractedPlugin.extractPath, extractedPlugin.slug);
+    if (!nested) return extractedPlugin.extractPath;
     try {
       const stats = await fs.stat(nested);
       if (stats.isDirectory()) {
@@ -269,12 +274,14 @@ export class PluginExtractor {
       const entries = await fs.readdir(dir, { withFileTypes: true });
 
       for (const entry of entries) {
-        const fullPath = path.join(dir, entry.name);
+        const relative = path.relative(extractedPlugin.extractPath, dir);
+        const fullPath = resolveWithin(extractedPlugin.extractPath, relative ? `${relative}${path.sep}${entry.name}` : entry.name);
+        if (!fullPath) throw new Error('Unsafe plugin entry path');
 
         if (entry.isDirectory()) {
           obj[entry.name] = {};
           await buildStructure(fullPath, obj[entry.name]);
-        } else {
+        } else if (entry.isFile()) {
           const stats = await fs.stat(fullPath);
           obj[entry.name] = {
             size: stats.size,
@@ -304,9 +311,9 @@ export class PluginExtractor {
     }
 
     const source = regex ? pattern : pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    let matcher: RegExp;
+    let matcher: RE2;
     try {
-      matcher = new RegExp(source, caseSensitive ? '' : 'i');
+      matcher = new RE2(source, caseSensitive ? 'u' : 'iu');
     } catch (error) {
       throw new Error(`Invalid regular expression: ${(error as Error).message}`);
     }
@@ -321,7 +328,9 @@ export class PluginExtractor {
         if (result.truncated) {
           return;
         }
-        const fullPath = path.join(dir, entry.name);
+        const relative = path.relative(rootDir, dir);
+        const fullPath = resolveWithin(rootDir, relative ? `${relative}${path.sep}${entry.name}` : entry.name);
+        if (!fullPath) throw new Error('Unsafe plugin entry path');
 
         if (entry.isDirectory()) {
           if (!SEARCH_IGNORED_DIRS.has(entry.name)) {

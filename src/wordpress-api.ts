@@ -4,7 +4,7 @@ import * as path from 'path';
 import { createWriteStream } from 'fs';
 import { pipeline } from 'stream/promises';
 import { SystemPaths } from './system-paths.js';
-import { assertValidSlug, assertValidVersion } from './validation.js';
+import { assertValidSlug, assertValidVersion, resolveWithin } from './validation.js';
 
 /**
  * WordPress plugin information structure as returned by the WordPress.org API.
@@ -162,7 +162,7 @@ export class WordPressOrgAPI {
       // The API answers unknown slugs with 200 and an error payload
       return data && !data.error ? data : null;
     } catch (error) {
-      console.error(`Error fetching plugin info for ${slug}:`, error);
+      console.error('Error fetching plugin info', { slug, error });
       return null;
     }
   }
@@ -195,7 +195,8 @@ export class WordPressOrgAPI {
       }
     }
 
-    const filePath = path.join(this.cacheDir, fileName);
+    const filePath = resolveWithin(this.cacheDir, fileName);
+    if (!filePath) throw new Error('Invalid plugin cache path');
 
     // Check if already cached
     try {
@@ -226,7 +227,7 @@ export class WordPressOrgAPI {
       return filePath;
     } catch (error) {
       await fs.rm(tempPath, { force: true });
-      console.error(`Error downloading plugin ${slug}:`, error);
+      console.error('Error downloading plugin', { slug, error });
       return null;
     }
   }
@@ -264,7 +265,7 @@ export class WordPressOrgAPI {
         requires_php: plugin.requires_php
       })) || [];
     } catch (error) {
-      console.error(`Error searching plugins for "${query}":`, error);
+      console.error('Error searching plugins', { query, error });
       return [];
     }
   }

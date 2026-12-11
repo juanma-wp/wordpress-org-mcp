@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Security
+- Added a Semgrep CI scan and pinned GitHub Actions to immutable commit SHAs.
+- Enforced plugin-root path containment while walking and comparing files, and skip symlinks.
+- Use RE2 for user-supplied code-search regexes to prevent catastrophic backtracking. Lookahead and backreferences are unsupported.
+
 ## 1.2.1 — 2026-12-10
 
 - Added the official MCP Registry package verification name and updated the package homepage to the documentation site.

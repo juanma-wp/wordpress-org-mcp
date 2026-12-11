@@ -11,10 +11,9 @@ import {
 import { WordPressOrgAPI } from './wordpress-api.js';
 import { PluginExtractor } from './plugin-extractor.js';
 import { PluginComparator } from './plugin-comparator.js';
-import * as path from 'path';
 import * as fs from 'fs/promises';
 import { createRequire } from 'module';
-import { assertValidSlug } from './validation.js';
+import { assertValidSlug, resolveWithin } from './validation.js';
 import { formatSecurityReport, reviewChanges, scanPlugin } from './security-review.js';
 
 /** Package version, reported to MCP clients during initialization */
@@ -518,7 +517,8 @@ export class WordPressOrgMCPServer {
   private async handleListPluginFiles(args: any) {
     const { slug, extension } = args;
     assertValidSlug(slug);
-    const extractPath = path.join(this.extractor.extractDir, slug);
+    const extractPath = resolveWithin(this.extractor.extractDir, slug);
+    if (!extractPath) throw new McpError(ErrorCode.InvalidParams, 'Invalid plugin path');
     const extracted = { slug, extractPath, files: [] };
 
     const files = await this.extractor.getPluginFiles(extracted, extension);
@@ -542,7 +542,8 @@ export class WordPressOrgMCPServer {
   private async handleReadPluginFile(args: any) {
     const { slug, file_path } = args;
     assertValidSlug(slug);
-    const extractPath = path.join(this.extractor.extractDir, slug);
+    const extractPath = resolveWithin(this.extractor.extractDir, slug);
+    if (!extractPath) throw new McpError(ErrorCode.InvalidParams, 'Invalid plugin path');
     const extracted = { slug, extractPath, files: [] };
 
     const content = await this.extractor.readPluginFile(extracted, file_path);
@@ -577,7 +578,8 @@ export class WordPressOrgMCPServer {
     if (version) {
       root = await this.extractVersion(slug, version);
     } else {
-      const extractPath = path.join(this.extractor.extractDir, slug);
+      const extractPath = resolveWithin(this.extractor.extractDir, slug);
+      if (!extractPath) throw new McpError(ErrorCode.InvalidParams, 'Invalid plugin path');
       const alreadyExtracted = await fs.stat(extractPath).then((s) => s.isDirectory(), () => false);
       root = alreadyExtracted
         ? await this.extractor.getPluginRoot({ slug, extractPath, files: [] })

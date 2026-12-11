@@ -1,0 +1,30 @@
+name: Semgrep
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  semgrep:
+    name: Semgrep security scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Scan with Semgrep Community Edition
+        run: >-
+          docker run --rm
+          -v "$GITHUB_WORKSPACE:/src:ro"
+          -w /src
+          semgrep/semgrep:1.189.0
+          semgrep scan --config p/default --error .

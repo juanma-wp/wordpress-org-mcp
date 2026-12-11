@@ -32,7 +32,12 @@ export function assertValidVersion(version: unknown): asserts version is string 
  * @returns Absolute path inside baseDir, or null if it would escape
  */
 export function resolveWithin(baseDir: string, relativePath: string): string | null {
+  // baseDir is the trusted storage root; Semgrep flags this root canonicalization too.
+  // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal
   const base = path.resolve(baseDir);
+  // Semgrep flags this canonicalization even though the next check rejects
+  // every result outside base. Keep this suppression scoped to the sanitizer.
+  // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal
   const target = path.resolve(base, relativePath);
 
   if (target !== base && !target.startsWith(base + path.sep)) {

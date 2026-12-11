@@ -1,6 +1,6 @@
 # WordPress Plugin Directory MCP Server
 
-[![Tests](https://github.com/juanma-wp/wordpress-org-mcp/actions/workflows/test.yml/badge.svg)](https://github.com/juanma-wp/wordpress-org-mcp/actions/workflows/test.yml) [![Glama score](https://glama.ai/mcp/servers/juanma-wp/wordpress-org-mcp/badges/score.svg)](https://glama.ai/mcp/servers/juanma-wp/wordpress-org-mcp)
+[![Tests](https://github.com/juanma-wp/wordpress-org-mcp/actions/workflows/test.yml/badge.svg)](https://github.com/juanma-wp/wordpress-org-mcp/actions/workflows/test.yml) [![Semgrep](https://github.com/juanma-wp/wordpress-org-mcp/actions/workflows/semgrep.yml/badge.svg)](https://github.com/juanma-wp/wordpress-org-mcp/actions/workflows/semgrep.yml) [![Glama score](https://glama.ai/mcp/servers/juanma-wp/wordpress-org-mcp/badges/score.svg)](https://glama.ai/mcp/servers/juanma-wp/wordpress-org-mcp)
 [![npm version](https://img.shields.io/npm/v/wordpress-org-mcp-server.svg)](https://www.npmjs.com/package/wordpress-org-mcp-server) [![npm downloads](https://img.shields.io/npm/dm/wordpress-org-mcp-server.svg)](https://www.npmjs.com/package/wordpress-org-mcp-server)
 
 A Model Context Protocol (MCP) server that enables Claude Code to analyze, download, and compare [WordPress.org plugins](https://wordpress.org/plugins/) with your local plugins.
@@ -114,7 +114,7 @@ Search a plugin's code for text or a regular expression. Downloads and extracts 
 - `slug` (string): Plugin slug
 - `pattern` (string): Text to search for, or a regular expression when `regex` is true
 - `version` (string, optional): Search a specific released version (extracted to `<slug>@<version>/`)
-- `regex` (boolean, optional): Treat `pattern` as a JavaScript regular expression (default: false)
+- `regex` (boolean, optional): Treat `pattern` as an RE2 regular expression (default: false). RE2 avoids catastrophic backtracking; lookahead and backreferences are unsupported.
 - `case_sensitive` (boolean, optional): Match case exactly (default: false)
 - `extension` (string, optional): Only search files with this extension (.php, .js, etc.)
 - `max_results` (number, optional): Maximum matching lines to return (default: 100, max: 1000)
