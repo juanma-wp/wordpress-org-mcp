@@ -322,6 +322,18 @@ describe('PluginExtractor', () => {
       expect(result.matches[0].file).toBe('plugin.php');
     });
 
+    it('should handle potentially catastrophic patterns in linear time', async () => {
+      await fs.writeFile(path.join(root, 'long.txt'), `${'a'.repeat(20_000)}!`);
+      const result = await extractor.searchPluginCode(root, { pattern: '(a+)+$', regex: true });
+      expect(result.matches).toHaveLength(0);
+    });
+
+    it('should reject regex syntax unsupported by the linear-time engine', async () => {
+      await expect(extractor.searchPluginCode(root, { pattern: '(?=wp_ajax)', regex: true })).rejects.toThrow(
+        /Invalid regular expression/
+      );
+    });
+
     it('should stop at maxResults and flag the result as truncated', async () => {
       const result = await extractor.searchPluginCode(root, { pattern: 'add_action', maxResults: 2 });
 

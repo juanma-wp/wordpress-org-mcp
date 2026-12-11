@@ -1,6 +1,7 @@
 import * as diff from 'diff';
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { resolveWithin } from './validation.js';
 
 /**
  * Heuristic security review of WordPress plugin code.
@@ -174,7 +175,9 @@ async function listScannedFiles(rootDir: string): Promise<string[]> {
   async function walk(dir: string): Promise<void> {
     const entries = await fs.readdir(dir, { withFileTypes: true });
     for (const entry of entries) {
-      const fullPath = path.join(dir, entry.name);
+      const relative = path.relative(rootDir, dir);
+      const fullPath = resolveWithin(rootDir, relative ? `${relative}${path.sep}${entry.name}` : entry.name);
+      if (!fullPath) continue;
       if (entry.isDirectory()) {
         if (!IGNORED_DIRS.has(entry.name)) {
           await walk(fullPath);
@@ -191,7 +194,8 @@ async function listScannedFiles(rootDir: string): Promise<string[]> {
 
 /** Read a scannable file, or return null if it is too large. */
 async function readScannedFile(rootDir: string, file: string): Promise<string | null> {
-  const fullPath = path.join(rootDir, file);
+  const fullPath = resolveWithin(rootDir, file);
+  if (!fullPath) return null;
   const stats = await fs.stat(fullPath);
   if (stats.size > MAX_FILE_BYTES) {
     return null;

@@ -92,8 +92,9 @@ export class PluginComparator {
     let remoteOnly = 0;
 
     for (const file of allFiles) {
-      const localFilePath = path.join(localPluginPath, file);
-      const remoteFilePath = path.join(remotePluginPath, file);
+      const localFilePath = resolveWithin(localPluginPath, file);
+      const remoteFilePath = resolveWithin(remotePluginPath, file);
+      if (!localFilePath || !remoteFilePath) continue;
 
       const localExists = localSet.has(file);
       const remoteExists = remoteSet.has(file);
@@ -151,7 +152,8 @@ export class PluginComparator {
         const entries = await fs.readdir(dir, { withFileTypes: true });
 
         for (const entry of entries) {
-          const fullPath = path.join(dir, entry.name);
+          const fullPath = resolveWithin(basePath, path.relative(basePath, dir) ? `${path.relative(basePath, dir)}${path.sep}${entry.name}` : entry.name);
+          if (!fullPath) continue;
           const relativePath = path.relative(basePath, fullPath);
 
           if (entry.isDirectory()) {
@@ -159,7 +161,7 @@ export class PluginComparator {
               continue;
             }
             await walkDir(fullPath, basePath);
-          } else {
+          } else if (entry.isFile()) {
             files.push(relativePath);
           }
         }
