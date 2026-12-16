@@ -63,8 +63,11 @@ describe('MCP Protocol Integration', () => {
       // Verify specific tool schemas
       const searchTool = response.tools.find(t => t.name === 'search_plugins');
       expect(searchTool?.inputSchema.properties).toHaveProperty('query');
+      expect(searchTool?.inputSchema.properties).toHaveProperty('tag');
+      expect(searchTool?.inputSchema.properties).toHaveProperty('browse');
+      expect(searchTool?.inputSchema.properties).toHaveProperty('page');
       expect(searchTool?.inputSchema.properties).toHaveProperty('limit');
-      expect(searchTool?.inputSchema.required).toContain('query');
+      expect(searchTool?.inputSchema.required ?? []).not.toContain('query');
 
       const compareTool = response.tools.find(t => t.name === 'compare_plugins');
       expect(compareTool?.inputSchema.properties).toHaveProperty('local_path');
@@ -162,6 +165,12 @@ describe('MCP Protocol Integration', () => {
         expect(plugin).toHaveProperty('slug');
         expect(plugin).toHaveProperty('version');
         expect(plugin).toHaveProperty('download_link');
+        expect(plugin).toHaveProperty('active_installs');
+        expect(plugin).toHaveProperty('rating');
+        expect(plugin).toHaveProperty('num_ratings');
+        expect(plugin).toHaveProperty('ratings');
+        expect(plugin).toHaveProperty('requires_plugins');
+        expect(plugin).toHaveProperty('tags');
       }
     }, getTimeout(15000));
   });

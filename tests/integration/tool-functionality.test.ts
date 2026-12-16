@@ -49,8 +49,45 @@ describe('MCP Tool Functionality Integration', () => {
         expect(plugin).toHaveProperty('version');
         expect(plugin).toHaveProperty('download_link');
         expect(plugin).toHaveProperty('short_description');
+        expect(plugin).toHaveProperty('active_installs');
+        expect(plugin).toHaveProperty('rating');
+        expect(plugin).toHaveProperty('num_ratings');
+        expect(plugin).toHaveProperty('ratings');
+        expect(plugin).toHaveProperty('last_updated');
+        expect(plugin).toHaveProperty('added');
+        expect(Array.isArray(plugin.tags)).toBe(true);
+        expect(plugin).toHaveProperty('support_threads');
+        expect(plugin).toHaveProperty('support_threads_resolved');
+        expect(Array.isArray(plugin.requires_plugins)).toBe(true);
+        expect(plugin.author ?? '').not.toMatch(/<[^>]+>/);
+        expect(plugin.name).not.toMatch(/&#\d+;|&amp;/);
       }
     }, getTimeout(15000));
+
+    test('should search by tag', async () => {
+      const client = testClient.getClient();
+
+      const response = await callTool(client, 'search_plugins', {
+        tag: 'contact-form',
+        limit: 3
+      }) as any;
+
+      const plugins = JSON.parse(response.content[0].text);
+      expect(plugins.length).toBeGreaterThan(0);
+      expect(plugins.length).toBeLessThanOrEqual(3);
+      expect(plugins.every((plugin: { tags: string[] }) => plugin.tags.includes('contact-form'))).toBe(true);
+    }, getTimeout(15000));
+
+    test('should reject browse combined with a query', async () => {
+      const client = testClient.getClient();
+
+      await expect(
+        callTool(client, 'search_plugins', {
+          query: 'form',
+          browse: 'popular'
+        })
+      ).rejects.toThrow(/browse/);
+    });
 
     test('should respect limit parameter', async () => {
       const client = testClient.getClient();
@@ -92,8 +129,21 @@ describe('MCP Tool Functionality Integration', () => {
       expect(pluginInfo).toHaveProperty('version');
       expect(pluginInfo).toHaveProperty('download_link');
       expect(pluginInfo).toHaveProperty('author');
+      expect(pluginInfo.author).not.toMatch(/<[^>]+>/);
       expect(pluginInfo).toHaveProperty('requires');
       expect(pluginInfo).toHaveProperty('tested');
+      expect(pluginInfo).toHaveProperty('requires_php');
+      expect(typeof pluginInfo.active_installs).toBe('number');
+      expect(typeof pluginInfo.rating).toBe('number');
+      expect(typeof pluginInfo.num_ratings).toBe('number');
+      expect(pluginInfo).toHaveProperty('ratings');
+      expect(pluginInfo).toHaveProperty('last_updated');
+      expect(pluginInfo).toHaveProperty('added');
+      expect(Array.isArray(pluginInfo.tags)).toBe(true);
+      expect(typeof pluginInfo.support_threads).toBe('number');
+      expect(typeof pluginInfo.support_threads_resolved).toBe('number');
+      expect(Array.isArray(pluginInfo.requires_plugins)).toBe(true);
+      expect(typeof pluginInfo.short_description).toBe('string');
     }, getTimeout(10000));
 
     test('should handle non-existent plugin', async () => {

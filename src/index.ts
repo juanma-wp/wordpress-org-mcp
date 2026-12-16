@@ -8,7 +8,7 @@ import {
   ListToolsRequestSchema,
   McpError,
 } from '@modelcontextprotocol/sdk/types.js';
-import { WordPressOrgAPI } from './wordpress-api.js';
+import { PluginQueryError, WordPressOrgAPI } from './wordpress-api.js';
 import { PluginExtractor } from './plugin-extractor.js';
 import { PluginComparator } from './plugin-comparator.js';
 import * as fs from 'fs/promises';
@@ -82,26 +82,43 @@ export class WordPressOrgMCPServer {
       tools: [
         {
           name: 'search_plugins',
-          description: 'Search for WordPress.org plugins by keyword',
+          description: 'Search the WordPress.org plugin directory and compare candidates before choosing one. Each result includes active_installs (a rounded lower bound: 10000000 means 10 million or more), rating (0–100 percent, not stars; 80 is about 4/5), num_ratings, ratings (counts for stars 1–5), last_updated, added, tags (slugs), support_threads, support_threads_resolved, requires, tested, requires_php, and requires_plugins. A non-empty requires_plugins list means the plugin is an add-on for those slugs, not a standalone plugin. Prefer a higher active_installs, a higher rating backed by more num_ratings, a recent last_updated, and an empty requires_plugins when the task needs something that installs on its own. Pass query and/or tag together to search. Pass browse alone for a directory view: popular (most installed), new (newest), or updated (recently updated). Do not combine browse with query or tag — the directory applies browse and ignores both, and this tool rejects that combination. top-rated is not a directory view (unknown browse values are returned as the featured list). limit is clamped to 1–100 (default 10). page is 1-based and clamped to 1–999 (default 1). An empty array means no matches. Directory failures are errors, not an empty array.',
           inputSchema: {
             type: 'object',
             properties: {
               query: {
                 type: 'string',
-                description: 'Search query for plugins'
+                description: 'Keywords matched against plugin names and descriptions. Optional when tag or browse is set. Cannot be combined with browse.'
+              },
+              tag: {
+                type: 'string',
+                description: 'Tag slug, for example "contact-form". Spaces are normalized to hyphens. Combines with query. Cannot be combined with browse.'
+              },
+              browse: {
+                type: 'string',
+                enum: ['popular', 'new', 'updated'],
+                description: 'Directory view used on its own: "popular" (most installed), "new" (newest), or "updated" (recently updated). Cannot be combined with query or tag. "top-rated" is not a WordPress.org browse value.'
+              },
+              page: {
+                type: 'number',
+                description: '1-based page of results (default: 1, clamped to 1–999)',
+                default: 1,
+                minimum: 1,
+                maximum: 999
               },
               limit: {
                 type: 'number',
-                description: 'Maximum number of results (default: 10)',
-                default: 10
+                description: 'Results per page (default: 10). Values below 1 or above 100 are clamped; the directory caps per_page at 100.',
+                default: 10,
+                minimum: 1,
+                maximum: 100
               }
-            },
-            required: ['query']
+            }
           }
         },
         {
           name: 'get_plugin_info',
-          description: 'Get detailed information about a specific plugin',
+          description: 'Get one WordPress.org plugin\'s directory details, including the same quality signals as search_plugins: active_installs (rounded lower bound), rating (0–100 percent, not stars), num_ratings, ratings (star counts 1–5), last_updated, added, tags, support_threads, support_threads_resolved, requires_plugins, and requires / tested / requires_php. Use it to choose among search results. A non-empty requires_plugins list means those plugins must already be installed. Names and authors are plain text.',
           inputSchema: {
             type: 'object',
             properties: {
@@ -404,6 +421,12 @@ export class WordPressOrgMCPServer {
         if (error instanceof McpError) {
           throw error;
         }
+        if (error instanceof PluginQueryError) {
+          throw new McpError(
+            error.kind === 'validation' ? ErrorCode.InvalidParams : ErrorCode.InternalError,
+            error.message
+          );
+        }
         throw new McpError(ErrorCode.InternalError, `Tool execution failed: ${error}`);
       }
     });
@@ -411,12 +434,18 @@ export class WordPressOrgMCPServer {
 
   /**
    * Handle search_plugins tool requests.
-   * @param args - Tool arguments containing query string and optional limit
-   * @returns MCP response with JSON array of matching plugins
+   * @param args - query and/or tag, or browse alone, plus optional page and limit
+   * @returns MCP response with a JSON array of matching plugins
+   * @throws PluginQueryError when the arguments are invalid or the directory request fails
    */
   private async handleSearchPlugins(args: any) {
-    const { query, limit = 10 } = args;
-    const plugins = await this.api.searchPlugins(query, limit);
+    const plugins = await this.api.searchPlugins({
+      query: args?.query,
+      tag: args?.tag,
+      browse: args?.browse,
+      page: args?.page,
+      limit: args?.limit
+    });
 
     return {
       content: [
