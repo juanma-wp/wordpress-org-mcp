@@ -29,7 +29,7 @@ See [CHANGELOG.md](https://github.com/juanma-wp/wordpress-org-mcp/blob/main/CHAN
 
 ## Features
 
-- **Search plugins** on WordPress.org by keyword
+- **Search plugins** on WordPress.org by keyword, tag, or directory view, with install counts, ratings, and add-on requirements
 - **Download plugins** directly from WordPress.org
 - **Extract and analyze** plugin files
 - **Compare local plugins** with WordPress.org versions
@@ -55,26 +55,55 @@ claude mcp list
 ## Available Tools
 
 ### `search_plugins`
-Search for WordPress.org plugins by keyword.
+Search WordPress.org plugins and compare candidates by install base, rating, and freshness.
+
+Each result includes:
+
+- `active_installs`: rounded lower bound of active installs (`10000000` means 10 million or more)
+- `rating`: average rating as a percentage from 0 to 100, not a 5-star score (`80` is about 4 stars)
+- `num_ratings` and `ratings`: how many reviews, and the count for each of 1–5 stars
+- `last_updated` and `added`
+- `tags`: tag slugs you can pass back as `tag`
+- `support_threads` and `support_threads_resolved`
+- `requires`, `tested`, and `requires_php`
+- `requires_plugins`: plugins that must already be installed. A non-empty list means this is an add-on (for example a Contact Form 7 extension), not a standalone plugin
+
+Names and authors are plain text. An empty array means the directory had no matches. A directory failure is returned as an error.
 
 **Parameters:**
-- `query` (string): Search query
-- `limit` (number, optional): Maximum results (default: 10)
+- `query` (string, optional): Keyword search. Optional when `tag` or `browse` is set. Cannot be combined with `browse`.
+- `tag` (string, optional): Tag slug, such as `contact-form`. Spaces are normalized to hyphens. Combines with `query`. Cannot be combined with `browse`.
+- `browse` (string, optional): Directory view used on its own: `popular` (most installed), `new` (newest), or `updated` (recently updated). There is no `top-rated` view. The directory treats an unknown browse value as the featured list, so this server rejects it.
+- `page` (number, optional): 1-based page (default: 1, clamped to 1–999)
+- `limit` (number, optional): Results per page (default: 10, clamped to 1–100)
+
+`browse` cannot be combined with `query` or `tag`. The WordPress.org API applies `browse` and ignores the other filters, so this server returns an error instead of a list that looks filtered but is not. Pass `browse` alone, or pass `query` and/or `tag`.
 
 **Example:**
 ```
-Search for "jwt authentication" plugins
+Find a contact form plugin that installs on its own
+- query: "contact form"
+Prefer a high active_installs, a high rating with many num_ratings, a recent last_updated, and an empty requires_plugins list.
+
+Plugins tagged contact-form
+- tag: "contact-form"
+
+What's installed the most?
+- browse: "popular"
+- limit: 10
 ```
 
 ### `get_plugin_info`
-Get detailed information about a specific plugin.
+Get directory details for one plugin, including the same quality signals as `search_plugins`: `active_installs`, `rating` (0–100), `num_ratings`, `ratings`, `last_updated`, `added`, `tags`, `support_threads`, `support_threads_resolved`, `requires_plugins`, and `requires` / `tested` / `requires_php`.
+
+This reads the info/1.2 `plugin_information` action. Version history and readme text still come from `list_plugin_versions` and `get_plugin_readme`.
 
 **Parameters:**
 - `slug` (string): Plugin slug
 
 **Example:**
 ```
-Get info for plugin "jwt-authentication-for-wp-rest-api"
+Get info for plugin "contact-form-7" and compare its active installs and rating with the other search results
 ```
 
 ### `download_plugin`
@@ -208,9 +237,9 @@ Is it safe to update contact-form-7 from 6.2.4? Review what changed.
 
 ## Example Workflow
 
-1. **Search for similar plugins:**
+1. **Search for similar plugins and compare install base, rating, and whether each one is an add-on:**
    ```
-   Search for JWT authentication plugins to see what's available
+   Search for JWT authentication plugins and prefer ones with more active installs, a stronger rating, and an empty requires_plugins list
    ```
 
 2. **Get plugin details:**
@@ -319,6 +348,7 @@ npm run test:integration
 1. **"Plugin not found" errors**: Verify the plugin slug is correct on WordPress.org
 2. **Download failures**: Check internet connection and WordPress.org availability
 3. **Extraction errors**: Ensure sufficient disk space and file permissions
+4. **Search errors**: An empty list means there were no matches. An error means the directory request failed, or `browse` was combined with `query` or `tag`.
 
 ## Supported File Types
 

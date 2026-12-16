@@ -1,17 +1,33 @@
 import fetch from 'node-fetch';
 import * as fs from 'fs/promises';
-import * as path from 'path';
 import { createWriteStream } from 'fs';
 import { pipeline } from 'stream/promises';
 import { SystemPaths } from './system-paths.js';
 import { assertValidSlug, assertValidVersion, resolveWithin } from './validation.js';
 
 /**
- * WordPress plugin information structure as returned by the WordPress.org API.
- * Contains essential metadata about a plugin including version, download link, and requirements.
+ * Directory browse views the WordPress.org plugin API actually honors.
+ * Unknown values, including "top-rated", are rewritten to the featured list.
+ */
+export const PLUGIN_BROWSE_VIEWS = ['popular', 'new', 'updated'] as const;
+
+/** A WordPress.org plugin directory browse view. */
+export type PluginBrowse = typeof PLUGIN_BROWSE_VIEWS[number];
+
+/** The directory caps query_plugins per_page at 100 and page at 999. */
+const MIN_PER_PAGE = 1;
+const MAX_PER_PAGE = 100;
+const MIN_PAGE = 1;
+const MAX_PAGE = 999;
+const DEFAULT_PER_PAGE = 10;
+
+/**
+ * WordPress plugin information used to choose a plugin.
+ * Quality signals (installs, rating, support, tags, required plugins) come from
+ * the info/1.2 API. Counts are null when the directory omits them.
  */
 export interface PluginInfo {
-  /** Display name of the plugin */
+  /** Display name of the plugin, as plain text */
   name: string;
   /** URL-friendly slug identifier */
   slug: string;
@@ -19,9 +35,9 @@ export interface PluginInfo {
   version: string;
   /** Direct download URL for the plugin ZIP file */
   download_link: string;
-  /** Brief description of the plugin's functionality */
+  /** Brief description of the plugin's functionality, as plain text */
   short_description: string;
-  /** Plugin author name or organization */
+  /** Plugin author name, as plain text */
   author: string;
   /** Plugin's official homepage URL */
   homepage: string;
@@ -31,6 +47,61 @@ export interface PluginInfo {
   tested: string;
   /** Minimum required PHP version */
   requires_php: string;
+  /**
+   * Rounded active-install lower bound. 10000000 means 10 million or more.
+   * Null when the directory does not report it.
+   */
+  active_installs: number | null;
+  /** Average rating as a percentage from 0 to 100, not a 5-star score. */
+  rating: number | null;
+  /** Number of ratings that make up `rating`. */
+  num_ratings: number | null;
+  /** Review counts keyed by star value "1" through "5". */
+  ratings: Record<string, number>;
+  /** When the plugin was last updated, as reported by the directory. */
+  last_updated: string;
+  /** When the plugin was first published (YYYY-MM-DD). */
+  added: string;
+  /** Tag slugs. Pass one back as the search `tag` argument. */
+  tags: string[];
+  /** Open support threads on WordPress.org. */
+  support_threads: number | null;
+  /** Resolved support threads on WordPress.org. */
+  support_threads_resolved: number | null;
+  /**
+   * Slugs this plugin requires. A non-empty list means it is an add-on for
+   * those plugins, not something that installs on its own.
+   */
+  requires_plugins: string[];
+}
+
+/**
+ * Filters for a plugin directory search.
+ * `browse` cannot be combined with `query` or `tag`: the directory applies
+ * browse and ignores the other filters.
+ */
+export interface SearchPluginsParams {
+  /** Keyword search. Combines with `tag`. */
+  query?: string;
+  /** Tag slug, such as "contact-form". Combines with `query`. */
+  tag?: string;
+  /** Directory view. Used alone: popular, new, or updated. */
+  browse?: string;
+  /** 1-based page. Clamped to 1–999. Default 1. */
+  page?: number;
+  /** Results per page. Clamped to 1–100. Default 10. */
+  limit?: number;
+}
+
+/**
+ * A directory query that failed validation or the WordPress.org request.
+ * `validation` means the arguments cannot be sent. `api` means the request was sent and failed.
+ */
+export class PluginQueryError extends Error {
+  constructor(message: string, readonly kind: 'validation' | 'api') {
+    super(message);
+    this.name = 'PluginQueryError';
+  }
 }
 
 /**
@@ -46,15 +117,45 @@ export interface PluginVersions {
 }
 
 /**
+ * Fields requested from plugin_information so the reply stays small enough to
+ * read. Versions, readme sections, and screenshots are turned off here; version
+ * lists and readmes are loaded separately.
+ */
+const COMPACT_INFO_FIELDS: Record<string, string> = {
+  'request[fields][short_description]': '1',
+  'request[fields][active_installs]': '1',
+  'request[fields][rating]': '1',
+  'request[fields][ratings]': '1',
+  'request[fields][last_updated]': '1',
+  'request[fields][added]': '1',
+  'request[fields][tags]': '1',
+  'request[fields][requires]': '1',
+  'request[fields][tested]': '1',
+  'request[fields][requires_php]': '1',
+  'request[fields][homepage]': '1',
+  'request[fields][download_link]': '1',
+  'request[fields][description]': '0',
+  'request[fields][sections]': '0',
+  'request[fields][versions]': '0',
+  'request[fields][screenshots]': '0',
+  'request[fields][banners]': '0',
+  'request[fields][reviews]': '0',
+  'request[fields][icons]': '0',
+  'request[fields][contributors]': '0',
+  'request[fields][compatibility]': '0',
+  'request[fields][downloaded]': '0'
+};
+
+/**
  * WordPress.org API client for plugin operations.
  * Provides methods to search, fetch info, and download plugins from the WordPress.org repository.
  * Includes local caching to avoid redundant downloads and API calls.
  */
 export class WordPressOrgAPI {
-  /** Base URL for WordPress.org plugin API */
+  /** Base URL for the info/1.0 plugin payload (versions and readme sections). */
   private readonly baseUrl = 'https://api.wordpress.org/plugins/info/1.0/';
-  /** URL for the plugin search API (query_plugins is only served by info/1.2) */
-  private readonly searchUrl = 'https://api.wordpress.org/plugins/info/1.2/';
+  /** URL for info/1.2, which serves query_plugins and plugin_information. */
+  private readonly infoUrl = 'https://api.wordpress.org/plugins/info/1.2/';
   /** Base URL for plugin downloads */
   private readonly downloadBaseUrl = 'https://downloads.wordpress.org/plugin/';
   /** Directory path where downloaded plugin files are cached */
@@ -82,28 +183,29 @@ export class WordPressOrgAPI {
 
   /**
    * Fetch detailed information about a specific plugin from WordPress.org.
+   * Uses info/1.2 plugin_information so active installs and the short description
+   * are included. Version lists and readmes keep using fetchPluginData.
    * @param slug - The plugin slug (URL-friendly identifier)
    * @returns Plugin information object or null if plugin not found
+   * @throws PluginQueryError if the directory request fails
    * @throws Error if the slug is not a valid WordPress.org slug
    */
   async getPluginInfo(slug: string): Promise<PluginInfo | null> {
-    const data = await this.fetchPluginData(slug);
-    if (!data) {
+    assertValidSlug(slug);
+
+    const params = new URLSearchParams({
+      action: 'plugin_information',
+      'request[slug]': slug,
+      ...COMPACT_INFO_FIELDS
+    });
+    const { status, ok, data } = await this.fetchApi(`${this.infoUrl}?${params}`);
+    if (isNotFound(status, data)) {
       return null;
     }
-
-    return {
-      name: data.name,
-      slug: data.slug,
-      version: data.version,
-      download_link: data.download_link,
-      short_description: data.short_description,
-      author: data.author,
-      homepage: data.homepage,
-      requires: data.requires,
-      tested: data.tested,
-      requires_php: data.requires_php
-    };
+    if (!ok || !data || data.error) {
+      throw apiError('WordPress.org plugin info failed', status, data);
+    }
+    return toPluginInfo(data);
   }
 
   /**
@@ -145,7 +247,11 @@ export class WordPressOrgAPI {
   }
 
   /**
-   * Fetch the raw plugin_information response for a plugin.
+   * Fetch the info/1.0 plugin payload, which includes the version map and readme sections.
+   * plugin_information is not used here: asking it for versions and sections pulls a much
+   * larger document than get_plugin_info needs, and downloads only need the version string
+   * from getPluginInfo. Kept separate so a failure to load quality signals cannot break
+   * version lists or readmes.
    * @param slug - The plugin slug
    * @returns Parsed JSON, or null if the plugin is not found or the request fails
    * @throws Error if the slug is not a valid WordPress.org slug
@@ -186,8 +292,14 @@ export class WordPressOrgAPI {
     let downloadUrl = `${this.downloadBaseUrl}${fileName}`;
 
     if (version === 'latest') {
-      const info = await this.getPluginInfo(slug);
-      // If the version can't be resolved (offline, API error), fall back to the unversioned ZIP
+      // A directory outage should still allow the unversioned ZIP, which is what
+      // "latest" meant before the version could be resolved.
+      let info: PluginInfo | null = null;
+      try {
+        info = await this.getPluginInfo(slug);
+      } catch (error) {
+        console.error('Error resolving latest plugin version', { slug, error });
+      }
       if (info?.version) {
         assertValidVersion(info.version);
         fileName = `${slug}.${info.version}.zip`;
@@ -233,62 +345,292 @@ export class WordPressOrgAPI {
   }
 
   /**
-   * Search for plugins on WordPress.org by keyword.
-   * @param query - Search query string to match against plugin names and descriptions
-   * @param limit - Maximum number of results to return (default: 10)
-   * @returns Array of plugin information objects matching the search query
+   * Search the WordPress.org plugin directory.
+   * Pass a query string for the original keyword search, or a params object to
+   * add a tag, a browse view, or a page.
+   * @param query - Search query, or a {@link SearchPluginsParams} object
+   * @param limit - Maximum results when `query` is a string (default 10, clamped to 1–100)
+   * @returns Matching plugins, or an empty array when the directory has no matches
+   * @throws PluginQueryError when the arguments conflict or the directory request fails
    */
-  async searchPlugins(query: string, limit = 10): Promise<PluginInfo[]> {
-    try {
-      const params = new URLSearchParams({
-        action: 'query_plugins',
-        'request[search]': query,
-        'request[per_page]': String(limit)
-      });
-      const response = await fetch(`${this.searchUrl}?${params}`);
+  async searchPlugins(query: string, limit?: number): Promise<PluginInfo[]>;
+  async searchPlugins(params: SearchPluginsParams): Promise<PluginInfo[]>;
+  async searchPlugins(queryOrParams: string | SearchPluginsParams, limit = DEFAULT_PER_PAGE): Promise<PluginInfo[]> {
+    const params: SearchPluginsParams = typeof queryOrParams === 'string'
+      ? { query: queryOrParams, limit }
+      : queryOrParams;
+    const request = normalizeSearch(params);
 
-      if (!response.ok) {
-        return [];
-      }
+    const searchParams = new URLSearchParams({
+      action: 'query_plugins',
+      'request[per_page]': String(request.limit),
+      'request[page]': String(request.page),
+      ...COMPACT_INFO_FIELDS
+    });
+    if (request.query) searchParams.set('request[search]', request.query);
+    if (request.tag) searchParams.set('request[tag]', request.tag);
+    if (request.browse) searchParams.set('request[browse]', request.browse);
 
-      const data = await response.json() as any;
-      return data.plugins?.map((plugin: any) => ({
-        name: plugin.name,
-        slug: plugin.slug,
-        version: plugin.version,
-        download_link: plugin.download_link,
-        short_description: plugin.short_description,
-        author: plugin.author,
-        homepage: plugin.homepage,
-        requires: plugin.requires,
-        tested: plugin.tested,
-        requires_php: plugin.requires_php
-      })) || [];
-    } catch (error) {
-      console.error('Error searching plugins', { query, error });
-      return [];
+    const { status, ok, data } = await this.fetchApi(`${this.infoUrl}?${searchParams}`);
+    if (!ok || !data || data.error || !Array.isArray(data.plugins)) {
+      throw apiError('WordPress.org plugin search failed', status, data);
     }
+    return data.plugins.map((plugin: any) => toPluginInfo(plugin));
+  }
+
+  /**
+   * GET a WordPress.org info/1.2 URL and parse the JSON body.
+   * @param url - Fully built API URL
+   * @returns HTTP status, ok flag, and parsed body (null when the body is not JSON)
+   * @throws PluginQueryError when the connection fails
+   */
+  private async fetchApi(url: string): Promise<{ status: number; ok: boolean; data: any }> {
+    let response;
+    try {
+      response = await fetch(url);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new PluginQueryError(`WordPress.org API request failed: ${reason}`, 'api');
+    }
+
+    let data: any = null;
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+    return { status: response.status, ok: response.ok, data };
   }
 }
+
+/**
+ * Validate and clamp a plugin search.
+ * browse is rejected together with query or tag because Plugins_Info_API_Request
+ * applies browse first and then skips tag and search entirely.
+ */
+function normalizeSearch(params: SearchPluginsParams): { query?: string; tag?: string; browse?: PluginBrowse; page: number; limit: number } {
+  if (params == null || typeof params !== 'object') {
+    throw new PluginQueryError(
+      'Provide a query, a tag, or a browse view (popular, new, or updated).',
+      'validation'
+    );
+  }
+
+  const query = optionalString(params.query, 'query');
+  const tag = params.tag == null || params.tag === '' ? undefined : normalizeTag(params.tag);
+  const browse = parseBrowse(params.browse);
+  const limit = clampInt(params.limit, DEFAULT_PER_PAGE, MIN_PER_PAGE, MAX_PER_PAGE, 'limit');
+  const page = clampInt(params.page, MIN_PAGE, MIN_PAGE, MAX_PAGE, 'page');
+
+  if (browse && (query || tag)) {
+    throw new PluginQueryError(
+      'browse cannot be combined with query or tag. The WordPress.org API applies browse and ignores both, so pass browse alone (popular, new, or updated), or pass query and/or tag without browse.',
+      'validation'
+    );
+  }
+  if (!query && !tag && !browse) {
+    throw new PluginQueryError(
+      'Provide a query, a tag, or a browse view (popular, new, or updated).',
+      'validation'
+    );
+  }
+
+  return { query, tag, browse, page, limit };
+}
+
+/**
+ * Accept a directory browse view. "top-rated" is called out because the
+ * directory silently treats it, and any other unknown value, as featured.
+ */
+function parseBrowse(value: unknown): PluginBrowse | undefined {
+  if (value == null || value === '') return undefined;
+  if (typeof value !== 'string') {
+    throw new PluginQueryError('browse must be one of: popular, new, updated', 'validation');
+  }
+  const browse = value.trim().toLowerCase();
+  if ((PLUGIN_BROWSE_VIEWS as readonly string[]).includes(browse)) {
+    return browse as PluginBrowse;
+  }
+  const topRated = browse === 'top-rated' || browse === 'toprated'
+    ? ' top-rated is not a directory view: WordPress.org rewrites unknown browse values to the featured list, so it is rejected here.'
+    : '';
+  throw new PluginQueryError(`browse must be one of: popular, new, updated.${topRated}`, 'validation');
+}
+
+/**
+ * Normalize a tag to the slug form the directory stores, such as "contact-form".
+ */
+function normalizeTag(value: unknown): string {
+  if (typeof value !== 'string') {
+    throw new PluginQueryError('tag must be a tag slug such as "contact-form"', 'validation');
+  }
+  const slug = value.trim().toLowerCase().replace(/[\s_]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
+    throw new PluginQueryError('tag must be a tag slug such as "contact-form"', 'validation');
+  }
+  return slug;
+}
+
+function optionalString(value: unknown, label: string): string | undefined {
+  if (value == null || value === '') return undefined;
+  if (typeof value !== 'string') {
+    throw new PluginQueryError(`${label} must be a string`, 'validation');
+  }
+  const trimmed = value.trim();
+  return trimmed === '' ? undefined : trimmed;
+}
+
+function clampInt(value: unknown, fallback: number, min: number, max: number, label: string): number {
+  if (value == null || value === '') return fallback;
+  const numeric = typeof value === 'number'
+    ? value
+    : typeof value === 'string' ? Number(value.trim()) : Number.NaN;
+  if (!Number.isFinite(numeric)) {
+    throw new PluginQueryError(`${label} must be a number`, 'validation');
+  }
+  return Math.min(max, Math.max(min, Math.floor(numeric)));
+}
+
+function isNotFound(status: number, data: any): boolean {
+  if (status === 404) return true;
+  return typeof data?.error === 'string' && /not found/i.test(data.error);
+}
+
+function apiError(prefix: string, status: number, data: any): PluginQueryError {
+  const detail = typeof data?.error === 'string' && data.error ? `: ${data.error}` : '';
+  const code = status ? `HTTP ${status}` : 'HTTP error';
+  return new PluginQueryError(`${prefix}: ${code}${detail}`, 'api');
+}
+
+/**
+ * Map a query_plugins row or a plugin_information payload onto the compact plugin shape.
+ */
+function toPluginInfo(plugin: any): PluginInfo {
+  return {
+    name: plainText(plugin?.name),
+    slug: asString(plugin?.slug),
+    version: asString(plugin?.version),
+    download_link: asString(plugin?.download_link),
+    short_description: plainText(plugin?.short_description),
+    author: plainText(plugin?.author),
+    homepage: asString(plugin?.homepage),
+    requires: asString(plugin?.requires),
+    tested: asString(plugin?.tested),
+    requires_php: asString(plugin?.requires_php),
+    active_installs: asCount(plugin?.active_installs),
+    rating: asCount(plugin?.rating),
+    num_ratings: asCount(plugin?.num_ratings),
+    ratings: asRatings(plugin?.ratings),
+    last_updated: asString(plugin?.last_updated),
+    added: asString(plugin?.added),
+    tags: asTags(plugin?.tags),
+    support_threads: asCount(plugin?.support_threads),
+    support_threads_resolved: asCount(plugin?.support_threads_resolved),
+    requires_plugins: asSlugList(plugin?.requires_plugins)
+  };
+}
+
+function asString(value: unknown): string {
+  if (value == null || value === false) return '';
+  return String(value);
+}
+
+function asCount(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) {
+    return Number(value);
+  }
+  return null;
+}
+
+function asRatings(value: unknown): Record<string, number> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const ratings: Record<string, number> = {};
+  for (const star of ['1', '2', '3', '4', '5']) {
+    const count = asCount((value as Record<string, unknown>)[star]);
+    if (count !== null) ratings[star] = count;
+  }
+  return ratings;
+}
+
+function asTags(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.map(item => plainText(item)).filter(Boolean);
+  }
+  if (value && typeof value === 'object') {
+    return Object.keys(value as Record<string, unknown>);
+  }
+  return [];
+}
+
+function asSlugList(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.map(item => asString(item)).filter(Boolean);
+  }
+  if (value && typeof value === 'object') {
+    return Object.keys(value as Record<string, unknown>);
+  }
+  return [];
+}
+
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: '&',
+  quot: '"',
+  apos: "'",
+  lt: '<',
+  gt: '>',
+  nbsp: ' ',
+  ndash: '\u2013',
+  mdash: '\u2014',
+  hellip: '\u2026',
+  rsquo: '\u2019',
+  lsquo: '\u2018',
+  rdquo: '\u201d',
+  ldquo: '\u201c'
+};
+
+/**
+ * Decode the HTML entities WordPress.org puts in names, authors, and readmes.
+ */
+function decodeEntities(text: string): string {
+  const numeric = text
+    .replace(/&#(\d+);/g, (raw, code) => fromCodePoint(Number(code), raw))
+    .replace(/&#x([0-9a-f]+);/gi, (raw, code) => fromCodePoint(parseInt(code, 16), raw));
+  // Two passes so "&amp;quot;" becomes "&quot;" and then '"'.
+  return decodeNamed(decodeNamed(numeric));
+}
+
+function decodeNamed(text: string): string {
+  return text.replace(/&([a-z]+);/gi, (entity, name: string) => NAMED_ENTITIES[name.toLowerCase()] ?? entity);
+}
+
+function fromCodePoint(code: number, raw: string): string {
+  if (!Number.isInteger(code) || code < 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
+    return raw;
+  }
+  return String.fromCodePoint(code);
+}
+
+/**
+ * Strip tags and decode entities, then collapse whitespace. Used for names and authors.
+ */
+function plainText(value: unknown): string {
+  if (value == null || value === false) return '';
+  return decodeEntities(String(value).replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
+}
+
 /**
  * Convert the small HTML subset used in WordPress.org readme sections to plain text.
  * @param html - Section HTML
  * @returns Plain text with list items as "- " lines
  */
 function htmlToText(html: string): string {
-  return html
+  return decodeEntities(html
     .replace(/<li[^>]*>/gi, '- ')
     .replace(/<\/(p|h[1-6]|ul|ol|pre|blockquote)>/gi, '\n\n')
     .replace(/<\/li>\s*/gi, '\n')
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&quot;/g, '"')
-    .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, code) => String.fromCodePoint(parseInt(code, 16)))
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
+    .replace(/<[^>]+>/g, ''))
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
