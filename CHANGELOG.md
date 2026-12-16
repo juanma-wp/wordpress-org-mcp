@@ -7,6 +7,9 @@
 - `search_plugins` accepts `tag`, `browse` (`popular`, `new`, or `updated`), and `page`. `query` is optional when `tag` or `browse` is set. `limit` is clamped to 1–100 and `page` to 1–999.
 - Plugin names and authors are plain text. HTML tags and character entities such as `&#8211;` are removed.
 
+### Documentation
+- The README, setup guide, and project site describe choosing a plugin for a task. The contact form example uses active installs, rating, last update, and `requires_plugins` to skip add-ons.
+
 ### Changed
 - `get_plugin_info` reads the info/1.2 `plugin_information` action so `active_installs` and `short_description` are available. `list_plugin_versions`, `get_plugin_readme`, and downloads still use the info/1.0 payload for the version map and readme sections.
 - `search_plugins` reports WordPress.org API failures instead of returning an empty list. An empty list still means the directory had no matches.
