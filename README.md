@@ -5,7 +5,7 @@
 
 A Model Context Protocol (MCP) server that enables Claude Code to analyze, download, and compare [WordPress.org plugins](https://wordpress.org/plugins/) with your local plugins.
 
-The project began with a practical question: how does a JWT plugin in development compare with existing alternatives? Ask your coding agent to summarize feature overlap from plugin readmes, inspect how each project implements a feature, and compare the relevant source files. Feature assessments are synthesized by the agent from available documentation and code; they are not a built-in scoring system. [Read the original case study](https://juanma.codes/2025/09/25/my-first-mcp-server-wordpress-plugin-directory-for-llms/).
+The project began with a practical question: how does a JWT plugin in development compare with existing alternatives? The same tools answer a prior question: which published plugin should I use for a task? Ask your coding agent to compare active installs, rating, last update, support threads, and whether a result is an add-on, then summarize feature overlap from plugin readmes, inspect how each project implements a feature, and compare the relevant source files. Feature assessments are synthesized by the agent from available documentation and code; they are not a built-in scoring system. Install counts and ratings come from WordPress.org. [Read the original case study](https://juanma.codes/2025/09/25/my-first-mcp-server-wordpress-plugin-directory-for-llms/).
 
 **Project site:** [Use cases, setup guides, and examples](https://juanma-wp.github.io/wordpress-org-mcp/)
 
@@ -237,9 +237,26 @@ Is it safe to update contact-form-7 from 6.2.4? Review what changed.
 
 ## Example Workflow
 
-1. **Search for similar plugins and compare install base, rating, and whether each one is an add-on:**
+### Choose a plugin for a task
+
+Ask for the job, and say which directory signals matter. The agent searches WordPress.org and can set aside add-ons.
+
+```
+I need a contact form plugin I can install on its own.
+Search for "contact form". Prefer a higher active_installs,
+a higher rating with more num_ratings, a recent last_updated,
+and an empty requires_plugins list so add-ons are skipped.
+Then show get_plugin_info for the best matches, including
+the ratings breakdown, support_threads, and support_threads_resolved.
+```
+
+The same search can take a tag, such as `contact-form`, or a directory view on its own with `browse` set to `popular` (most installed), `new`, or `updated`. `browse` cannot be combined with `query` or `tag`, because the directory would apply the view and ignore the other filters. `limit` is clamped to 1–100, and `page` walks further results. Names and authors are plain text. An empty list means there were no matches. A directory failure is an error.
+
+### Compare a plugin you are building
+
+1. **Search for similar plugins:**
    ```
-   Search for JWT authentication plugins and prefer ones with more active installs, a stronger rating, and an empty requires_plugins list
+   Search for JWT authentication plugins. Weigh active installs, rating, last update, and requires_plugins the same way as when choosing a plugin for a task.
    ```
 
 2. **Get plugin details:**

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Compare your WordPress plugin with existing alternatives: explore feature coverage, inspect source code, and find implementation differences with MCP.">
+  <meta name="description" content="Choose a WordPress.org plugin for a task, or compare your plugin with existing alternatives. Inspect install counts, ratings, and source with MCP.">
   <title>WordPress Plugin Directory MCP</title>
   <style>
     :root { color-scheme: light; --ink: #17231d; --muted: #53645a; --green: #176b48; --lime: #d7f36a; --paper: #f7f8f2; --line: #dce3db; }
@@ -38,6 +38,10 @@
     .card .number { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: #eef5e5; color: var(--green); font-weight: 800; }
     h3 { margin: 13px 0 7px; font-size: 19px; letter-spacing: -.02em; }
     .card p { margin: 0; color: var(--muted); font-size: 14px; }
+    .card h3:first-child { margin-top: 0; }
+    .example { margin-bottom: 22px; }
+    .example .terminal { box-shadow: none; }
+    .grid.signals { grid-template-columns: repeat(4, 1fr); margin-top: 16px; }
     .tools { background: #edf2eb; }
     .tool-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px 24px; margin-top: 28px; }
     .tool { padding: 13px 0; border-bottom: 1px solid #d5dfd5; }
@@ -48,7 +52,8 @@
     .cta p { max-width: 650px; color: #dcece3; }
     .cta .button { border-color: var(--lime); background: var(--lime); color: #1d3628; }
     footer { display: flex; justify-content: space-between; gap: 20px; padding: 28px 0; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
-    @media (max-width: 760px) { .hero { grid-template-columns: 1fr; gap: 30px; padding: 48px 0 60px; } .grid { grid-template-columns: 1fr; } .tool-list { grid-template-columns: 1fr; } nav { gap: 12px; } nav a:nth-child(2) { display: none; } footer { flex-direction: column; } }
+    @media (max-width: 980px) { .grid.signals { grid-template-columns: 1fr 1fr; } }
+    @media (max-width: 760px) { .hero { grid-template-columns: 1fr; gap: 30px; padding: 48px 0 60px; } .grid, .grid.signals { grid-template-columns: 1fr; } .tool-list { grid-template-columns: 1fr; } nav { gap: 12px; } nav a:nth-child(2) { display: none; } footer { flex-direction: column; } }
   </style>
 </head>
 <body>
@@ -89,7 +94,36 @@ jwt-auth-pro-wp-rest-api: …</pre>
       <section id="use-cases">
         <div class="eyebrow">Practical workflows</div>
         <h2>Understand the plugins in your space</h2>
-        <p class="section-lead">Give your agent your local plugin path, a few WordPress.org slugs, and the feature you care about. It can read plugin documentation, inspect implementation, and compare files.</p>
+        <p class="section-lead">Ask for a plugin that does a job, or give the agent your local plugin, a few slugs, and the feature you care about. It can weigh directory signals, read documentation, inspect implementation, and compare files.</p>
+        <div class="example" id="choose">
+          <div class="terminal" aria-label="Example prompt for choosing a contact form plugin">
+            <div class="terminal-top">Find a plugin for a task</div>
+            <pre><span class="prompt">›</span> I need a contact form
+  I can install on its own.
+  Prefer more active installs,
+  a higher rating with many
+  reviews, a recent update,
+  and skip plugins that
+  require another.
+
+<span class="comment">search_plugins · "contact form"</span>
+contact-form-7
+  active_installs · rating 0–100
+  num_ratings · last_updated
+  requires_plugins []
+
+ultimate-addons-for-contact-form-7
+  requires_plugins: contact-form-7
+  <span class="comment">add-on, set aside</span></pre>
+          </div>
+        </div>
+        <div class="grid signals">
+          <article class="card"><h3>Active installs</h3><p>A rounded lower bound from WordPress.org. 10000000 means 10 million sites or more.</p></article>
+          <article class="card"><h3>Rating</h3><p>A percentage from 0 to 100, not stars. The review count and the 1–5 breakdown show what that percentage rests on.</p></article>
+          <article class="card"><h3>Freshness and support</h3><p>When the plugin was added, when it was last updated, and how many support threads are open or resolved.</p></article>
+          <article class="card"><h3>Add-ons</h3><p><code>requires_plugins</code> lists plugins that must already be installed. An empty list means it stands alone.</p></article>
+        </div>
+        <p class="section-lead">Search by keyword, add a tag such as <code>contact-form</code>, or browse popular, new, or updated plugins on their own. A browse view cannot be combined with a keyword or a tag. A page holds up to 100 plugins. Names and authors are plain text, and a directory failure is reported as an error rather than an empty list.</p>
         <div class="grid">
           <article class="card"><span class="number">01</span><h3>Map feature overlap</h3><p>Read the alternatives’ descriptions and changelogs, then ask your agent to summarize shared features, gaps, and differentiators.</p></article>
           <article class="card"><span class="number">02</span><h3>Compare implementation choices</h3><p>Search for hooks, REST routes, AJAX handlers, or a feature’s code path across your plugin and public alternatives.</p></article>
@@ -100,8 +134,8 @@ jwt-auth-pro-wp-rest-api: …</pre>
         <div class="eyebrow">Included tools</div>
         <h2>From plugin lookup to source review</h2>
         <div class="tool-list">
-          <div class="tool"><code>search_plugins</code><span>Find plugins by keyword, tag, or popularity, with install and rating signals.</span></div>
-          <div class="tool"><code>get_plugin_info</code><span>Read directory metadata, install counts, and ratings.</span></div>
+          <div class="tool"><code>search_plugins</code><span>Search by keyword or tag, or browse popular, new, and updated plugins. Results include installs, rating, reviews, dates, tags, support threads, and required plugins.</span></div>
+          <div class="tool"><code>get_plugin_info</code><span>Read one plugin’s directory details: installs, rating, support threads, tags, and required plugins.</span></div>
           <div class="tool"><code>download_plugin</code><span>Download a release ZIP.</span></div>
           <div class="tool"><code>extract_plugin</code><span>Extract a release into the local cache.</span></div>
           <div class="tool"><code>list_plugin_files</code><span>Browse files, optionally by extension.</span></div>
