@@ -22,7 +22,7 @@ describe('PluginExtractor', () => {
     try {
       await fs.rm(testExtractDir, { recursive: true, force: true });
       await fs.rm(testFixturesDir, { recursive: true, force: true });
-    } catch (error) {
+    } catch {
       // Directories might not exist
     }
   });

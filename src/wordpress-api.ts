@@ -1,9 +1,12 @@
-import fetch from 'node-fetch';
 import * as fs from 'fs/promises';
 import { createWriteStream } from 'fs';
 import { pipeline } from 'stream/promises';
+import { Transform } from 'stream';
 import { SystemPaths } from './system-paths.js';
 import { assertValidSlug, assertValidVersion, resolveWithin } from './validation.js';
+import { getDownloadTimeoutMs, getHttpTimeoutMs, MAX_API_BYTES, MAX_DOWNLOAD_BYTES } from './config.js';
+import { assertAllowedUrl, fetchAllowed, HttpAccessError, readBodyWithLimit } from './security/http.js';
+import { logger } from './logger.js';
 
 /**
  * Directory browse views the WordPress.org plugin API actually honors.
@@ -160,6 +163,8 @@ export class WordPressOrgAPI {
   private readonly downloadBaseUrl = 'https://downloads.wordpress.org/plugin/';
   /** Directory path where downloaded plugin files are cached */
   public readonly cacheDir: string;
+  /** In-flight downloads keyed by destination path, so concurrent callers share one write. */
+  private readonly inflight = new Map<string, Promise<string | null>>();
 
   /**
    * Initialize the WordPress.org API client.
@@ -174,11 +179,7 @@ export class WordPressOrgAPI {
    * @throws Error if directory creation fails due to permissions or other issues
    */
   async ensureCacheDir(): Promise<void> {
-    try {
-      await fs.mkdir(this.cacheDir, { recursive: true });
-    } catch (error) {
-      // Directory might already exist
-    }
+    await fs.mkdir(this.cacheDir, { recursive: true });
   }
 
   /**
@@ -260,15 +261,14 @@ export class WordPressOrgAPI {
     assertValidSlug(slug);
 
     try {
-      const response = await fetch(`${this.baseUrl}${slug}.json`);
-      if (!response.ok) {
+      const { ok, data } = await this.fetchApi(`${this.baseUrl}${slug}.json`);
+      if (!ok) {
         return null;
       }
-      const data = await response.json() as any;
       // The API answers unknown slugs with 200 and an error payload
       return data && !data.error ? data : null;
     } catch (error) {
-      console.error('Error fetching plugin info', { slug, error });
+      logger.error('Error fetching plugin info', { slug, error: error instanceof Error ? error.message : String(error) });
       return null;
     }
   }
@@ -298,19 +298,58 @@ export class WordPressOrgAPI {
       try {
         info = await this.getPluginInfo(slug);
       } catch (error) {
-        console.error('Error resolving latest plugin version', { slug, error });
+        logger.error('Error resolving latest plugin version', {
+          slug,
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
       if (info?.version) {
         assertValidVersion(info.version);
         fileName = `${slug}.${info.version}.zip`;
-        downloadUrl = info.download_link || `${this.downloadBaseUrl}${fileName}`;
+        downloadUrl = `${this.downloadBaseUrl}${fileName}`;
+        if (info.download_link) {
+          try {
+            assertAllowedUrl(info.download_link);
+            downloadUrl = info.download_link;
+          } catch (error) {
+            logger.error('Ignoring download_link outside the WordPress.org allowlist', {
+              slug,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
+        }
       }
+    }
+
+    try {
+      assertAllowedUrl(downloadUrl);
+    } catch (error) {
+      logger.error('Rejected plugin download URL', {
+        slug,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      downloadUrl = `${this.downloadBaseUrl}${fileName}`;
+      assertAllowedUrl(downloadUrl);
     }
 
     const filePath = resolveWithin(this.cacheDir, fileName);
     if (!filePath) throw new Error('Invalid plugin cache path');
 
-    // Check if already cached
+    const existing = this.inflight.get(filePath);
+    if (existing) {
+      return existing;
+    }
+
+    const download = this.downloadToCache(slug, downloadUrl, filePath);
+    this.inflight.set(filePath, download);
+    try {
+      return await download;
+    } finally {
+      this.inflight.delete(filePath);
+    }
+  }
+
+  private async downloadToCache(slug: string, downloadUrl: string, filePath: string): Promise<string | null> {
     try {
       await fs.access(filePath);
       return filePath;
@@ -318,12 +357,11 @@ export class WordPressOrgAPI {
       // File doesn't exist, download it
     }
 
-    // Write to a temporary file and rename it when complete, so an interrupted
-    // download never leaves a truncated ZIP in the cache
-    const tempPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+    await this.ensureCacheDir();
+    const tempPath = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`;
 
     try {
-      const response = await fetch(downloadUrl);
+      const response = await fetchAllowed(downloadUrl, getDownloadTimeoutMs());
       if (!response.ok) {
         return null;
       }
@@ -332,15 +370,40 @@ export class WordPressOrgAPI {
         throw new Error('No response body');
       }
 
+      const declared = Number(response.headers?.get?.('content-length') ?? '');
+      if (Number.isFinite(declared) && declared > MAX_DOWNLOAD_BYTES) {
+        throw new HttpAccessError(`Download exceeds the ${MAX_DOWNLOAD_BYTES} byte limit`);
+      }
+
+      let received = 0;
+      const limiter = new Transform({
+        transform(chunk, _encoding, callback) {
+          received += chunk.length;
+          if (received > MAX_DOWNLOAD_BYTES) {
+            callback(new HttpAccessError(`Download exceeds the ${MAX_DOWNLOAD_BYTES} byte limit`));
+            return;
+          }
+          callback(null, chunk);
+        },
+      });
+
       const fileStream = createWriteStream(tempPath);
-      await pipeline(response.body, fileStream);
+      await pipeline(response.body, limiter, fileStream);
       await fs.rename(tempPath, filePath);
 
       return filePath;
     } catch (error) {
       await fs.rm(tempPath, { force: true });
-      console.error('Error downloading plugin', { slug, error });
-      return null;
+      try {
+        await fs.access(filePath);
+        return filePath;
+      } catch {
+        logger.error('Error downloading plugin', {
+          slug,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return null;
+      }
     }
   }
 
@@ -387,7 +450,7 @@ export class WordPressOrgAPI {
   private async fetchApi(url: string): Promise<{ status: number; ok: boolean; data: any }> {
     let response;
     try {
-      response = await fetch(url);
+      response = await fetchAllowed(url, getHttpTimeoutMs());
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       throw new PluginQueryError(`WordPress.org API request failed: ${reason}`, 'api');
@@ -395,8 +458,16 @@ export class WordPressOrgAPI {
 
     let data: any = null;
     try {
-      data = await response.json();
-    } catch {
+      if (response.body) {
+        const body = await readBodyWithLimit(response, MAX_API_BYTES);
+        data = body.length > 0 ? JSON.parse(body.toString('utf8')) : null;
+      } else if (typeof response.json === 'function') {
+        data = await response.json();
+      }
+    } catch (error) {
+      if (error instanceof HttpAccessError) {
+        throw new PluginQueryError(error.message, 'api');
+      }
       data = null;
     }
     return { status: response.status, ok: response.ok, data };

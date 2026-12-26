@@ -8,17 +8,22 @@ import * as path from 'path';
 /**
  * Clean up test directories and files.
  */
-export async function cleanupTestDirectories(): Promise<void> {
-  const testDirs = [
-    path.join(process.cwd(), 'test-cache'),
-    path.join(process.cwd(), 'test-extracted'),
-    path.join(process.cwd(), 'test-fixtures')
-  ];
+export function integrationDirs(suite: string) {
+  return {
+    cache: path.join(process.cwd(), `test-cache-${suite}`),
+    extract: path.join(process.cwd(), `test-extracted-${suite}`),
+    fixtures: path.join(process.cwd(), `test-fixtures-${suite}`),
+  };
+}
+
+export async function cleanupTestDirectories(suite = 'shared'): Promise<void> {
+  const dirs = integrationDirs(suite);
+  const testDirs = [dirs.cache, dirs.extract, dirs.fixtures];
 
   for (const dir of testDirs) {
     try {
       await fs.rm(dir, { recursive: true, force: true });
-    } catch (error) {
+    } catch {
       // Directory might not exist
     }
   }
@@ -27,17 +32,14 @@ export async function cleanupTestDirectories(): Promise<void> {
 /**
  * Create test directories if they don't exist.
  */
-export async function setupTestDirectories(): Promise<void> {
-  const testDirs = [
-    path.join(process.cwd(), 'test-cache'),
-    path.join(process.cwd(), 'test-extracted'),
-    path.join(process.cwd(), 'test-fixtures')
-  ];
+export async function setupTestDirectories(suite = 'shared'): Promise<void> {
+  const dirs = integrationDirs(suite);
+  const testDirs = [dirs.cache, dirs.extract, dirs.fixtures];
 
   for (const dir of testDirs) {
     try {
       await fs.mkdir(dir, { recursive: true });
-    } catch (error) {
+    } catch {
       // Directory might already exist
     }
   }
@@ -81,8 +83,12 @@ export async function retry<T>(
 /**
  * Create a mock plugin directory structure for testing.
  */
-export async function createMockPlugin(pluginSlug: string, files: Record<string, string>): Promise<string> {
-  const pluginPath = path.join(process.cwd(), 'test-fixtures', pluginSlug);
+export async function createMockPlugin(
+  pluginSlug: string,
+  files: Record<string, string>,
+  suite = 'tools',
+): Promise<string> {
+  const pluginPath = path.join(integrationDirs(suite).fixtures, pluginSlug);
   await fs.mkdir(pluginPath, { recursive: true });
 
   for (const [filePath, content] of Object.entries(files)) {

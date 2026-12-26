@@ -141,7 +141,7 @@ function callKey(rule: SecurityRule, line: string): string {
       end = i + 1;
     }
   } else {
-    const rest = /^[\w\[\]'"-]*/.exec(line.slice(end));
+    const rest = /^[\w[\]'"-]*/.exec(line.slice(end));
     end += rest ? rest[0].length : 0;
   }
 

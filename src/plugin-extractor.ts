@@ -3,9 +3,19 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { createWriteStream } from 'fs';
 import { pipeline } from 'stream/promises';
+import { Transform } from 'stream';
 import { SystemPaths } from './system-paths.js';
 import { assertValidSlug, assertValidVersion, resolveWithin } from './validation.js';
 import { RE2 } from 're2-wasm';
+import {
+  MAX_DOWNLOAD_BYTES,
+  MAX_READ_BYTES,
+  MAX_ZIP_ENTRIES,
+  MAX_ZIP_ENTRY_BYTES,
+  MAX_ZIP_TOTAL_BYTES,
+} from './config.js';
+import { openRegularFile, PathAccessError, resolvePathWithinRoot } from './security/paths.js';
+import { logger } from './logger.js';
 
 /** Directories that never hold plugin source worth searching. */
 const SEARCH_IGNORED_DIRS = new Set(['.git', '.svn', 'node_modules']);
@@ -81,7 +91,7 @@ export class PluginExtractor {
   async ensureExtractDir(): Promise<void> {
     try {
       await fs.mkdir(this.extractDir, { recursive: true });
-    } catch (error) {
+    } catch {
       // Directory might already exist
     }
   }
@@ -116,6 +126,14 @@ export class PluginExtractor {
 
     await fs.mkdir(extractPath, { recursive: true });
 
+    const zipStats = await fs.stat(zipPath);
+    if (!zipStats.isFile()) {
+      throw new Error('ZIP path is not a regular file');
+    }
+    if (zipStats.size > MAX_DOWNLOAD_BYTES) {
+      throw new Error(`ZIP exceeds the ${MAX_DOWNLOAD_BYTES} byte limit`);
+    }
+
     return new Promise((resolve, reject) => {
       yauzl.open(zipPath, { lazyEntries: true }, (err, zipfile) => {
         if (err) {
@@ -129,10 +147,32 @@ export class PluginExtractor {
         }
 
         const files: string[] = [];
+        let entryCount = 0;
+        let totalUncompressed = 0;
 
         zipfile.readEntry();
 
         zipfile.on('entry', (entry) => {
+          entryCount += 1;
+          if (entryCount > MAX_ZIP_ENTRIES) {
+            zipfile.close();
+            reject(new Error(`ZIP exceeds the ${MAX_ZIP_ENTRIES} entry limit`));
+            return;
+          }
+
+          if (entry.uncompressedSize > MAX_ZIP_ENTRY_BYTES) {
+            zipfile.close();
+            reject(new Error(`ZIP entry exceeds the ${MAX_ZIP_ENTRY_BYTES} byte limit: ${entry.fileName}`));
+            return;
+          }
+
+          totalUncompressed += entry.uncompressedSize;
+          if (totalUncompressed > MAX_ZIP_TOTAL_BYTES) {
+            zipfile.close();
+            reject(new Error(`ZIP exceeds the ${MAX_ZIP_TOTAL_BYTES} byte uncompressed limit`));
+            return;
+          }
+
           // Refuse entries like "../../evil.php" that would land outside extractPath
           const targetPath = resolveWithin(extractPath, entry.fileName);
           if (!targetPath) {
@@ -149,9 +189,9 @@ export class PluginExtractor {
             }).catch(reject);
           } else {
             // File entry
-            zipfile.openReadStream(entry, (err, readStream) => {
-              if (err) {
-                reject(err);
+            zipfile.openReadStream(entry, (streamErr, readStream) => {
+              if (streamErr) {
+                reject(streamErr);
                 return;
               }
 
@@ -162,11 +202,22 @@ export class PluginExtractor {
 
               const filePath = targetPath;
               const dir = path.dirname(filePath);
+              let written = 0;
+              const limiter = new Transform({
+                transform(chunk, _encoding, callback) {
+                  written += chunk.length;
+                  if (written > MAX_ZIP_ENTRY_BYTES) {
+                    callback(new Error(`ZIP entry exceeds the ${MAX_ZIP_ENTRY_BYTES} byte limit: ${entry.fileName}`));
+                    return;
+                  }
+                  callback(null, chunk);
+                },
+              });
 
               fs.mkdir(dir, { recursive: true }).then(() => {
                 const writeStream = createWriteStream(filePath);
 
-                pipeline(readStream, writeStream).then(() => {
+                pipeline(readStream, limiter, writeStream).then(() => {
                   files.push(entry.fileName);
                   zipfile.readEntry();
                 }).catch(reject);
@@ -228,14 +279,21 @@ export class PluginExtractor {
    */
   async readPluginFile(extractedPlugin: ExtractedPlugin, filePath: string): Promise<string | null> {
     try {
-      const fullPath = resolveWithin(extractedPlugin.extractPath, filePath);
-      if (!fullPath) {
-        return null;
+      const fullPath = await resolvePathWithinRoot(extractedPlugin.extractPath, filePath);
+      const { handle, size } = await openRegularFile(fullPath);
+      try {
+        if (size > MAX_READ_BYTES) {
+          throw new PathAccessError(`File exceeds the ${MAX_READ_BYTES} byte read limit`);
+        }
+        return await handle.readFile({ encoding: 'utf8' });
+      } finally {
+        await handle.close();
       }
-      const content = await fs.readFile(fullPath, 'utf-8');
-      return content;
     } catch (error) {
-      console.error('Error reading plugin file', { filePath, error });
+      logger.error('Error reading plugin file', {
+        filePath,
+        error: error instanceof Error ? error.message : String(error),
+      });
       return null;
     }
   }

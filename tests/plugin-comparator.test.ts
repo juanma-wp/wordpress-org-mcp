@@ -13,7 +13,7 @@ describe('PluginComparator', () => {
   afterEach(async () => {
     try {
       await fs.rm(testFixturesDir, { recursive: true, force: true });
-    } catch (error) {
+    } catch {
       // Directory might not exist
     }
   });
