@@ -2,6 +2,8 @@ import * as diff from 'diff';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { resolveWithin } from './validation.js';
+import { openRegularFile, resolvePathWithinRoot } from './security/paths.js';
+import { MAX_READ_BYTES } from './config.js';
 
 /** Directories that are never part of a distributed plugin and are skipped when walking. */
 const IGNORED_DIRS = new Set(['.git', '.svn', 'node_modules']);
@@ -165,7 +167,7 @@ export class PluginComparator {
             files.push(relativePath);
           }
         }
-      } catch (error) {
+      } catch {
         // Directory might not exist or be accessible
       }
     }
@@ -189,8 +191,8 @@ export class PluginComparator {
     labels: DiffLabels = DEFAULT_LABELS
   ): Promise<FileComparison> {
     const [localBuffer, remoteBuffer] = await Promise.all([
-      fs.readFile(localPath),
-      fs.readFile(remotePath)
+      this.readSafeFile(localPath),
+      this.readSafeFile(remotePath)
     ]);
     const localSize = localBuffer.length;
     const remoteSize = remoteBuffer.length;
@@ -259,9 +261,23 @@ export class PluginComparator {
    * @param filePath - Absolute path to check
    * @returns True if the path is a regular file
    */
+  private async readSafeFile(filePath: string): Promise<Buffer> {
+    const { handle, size } = await openRegularFile(filePath);
+    try {
+      if (size > MAX_READ_BYTES * 8) {
+        throw new Error(`File exceeds the comparison size limit: ${filePath}`);
+      }
+      return await handle.readFile();
+    } finally {
+      await handle.close();
+    }
+  }
+
   private async isFile(filePath: string): Promise<boolean> {
     try {
-      return (await fs.stat(filePath)).isFile();
+      const real = await resolvePathWithinRoot(path.dirname(filePath), path.basename(filePath));
+      const stats = await fs.lstat(real);
+      return stats.isFile() && stats.nlink === 1;
     } catch {
       return false;
     }

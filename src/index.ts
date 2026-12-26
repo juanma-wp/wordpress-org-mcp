@@ -15,6 +15,12 @@ import * as fs from 'fs/promises';
 import { createRequire } from 'module';
 import { assertValidSlug, resolveWithin } from './validation.js';
 import { formatSecurityReport, reviewChanges, scanPlugin } from './security-review.js';
+import { getAllowedRoot, getToolTimeoutMs } from './config.js';
+import { logger } from './logger.js';
+import { parseToolArgs, toolInputJsonSchema, TOOL_SCHEMAS, type ToolName } from './schemas.js';
+import { PathAccessError, resolvePathWithinRoot } from './security/paths.js';
+import { wrapUntrustedContent } from './security/untrusted.js';
+import { withTimeout } from './timeout.js';
 
 /** Package version, reported to MCP clients during initialization */
 const { version: packageVersion } = createRequire(import.meta.url)('../package.json') as { version: string };
@@ -79,7 +85,7 @@ export class WordPressOrgMCPServer {
    */
   private setupToolHandlers() {
     this.server.setRequestHandler(ListToolsRequestSchema, async () => ({
-      tools: [
+      tools: ([
         {
           name: 'search_plugins',
           description: 'Search the WordPress.org plugin directory and compare candidates before choosing one. Each result includes active_installs (a rounded lower bound: 10000000 means 10 million or more), rating (0–100 percent, not stars; 80 is about 4/5), num_ratings, ratings (counts for stars 1–5), last_updated, added, tags (slugs), support_threads, support_threads_resolved, requires, tested, requires_php, and requires_plugins. A non-empty requires_plugins list means the plugin is an add-on for those slugs, not a standalone plugin. Prefer a higher active_installs, a higher rating backed by more num_ratings, a recent last_updated, and an empty requires_plugins when the task needs something that installs on its own. Pass query and/or tag together to search. Pass browse alone for a directory view: popular (most installed), new (newest), or updated (recently updated). Do not combine browse with query or tag — the directory applies browse and ignores both, and this tool rejects that combination. top-rated is not a directory view (unknown browse values are returned as the featured list). limit is clamped to 1–100 (default 10). page is 1-based and clamped to 1–999 (default 1). An empty array means no matches. Directory failures are errors, not an empty array.',
@@ -223,7 +229,7 @@ export class WordPressOrgMCPServer {
               },
               regex: {
                 type: 'boolean',
-                description: 'Treat pattern as a JavaScript regular expression (default: false)',
+                description: 'Treat pattern as an RE2 regular expression (default: false)',
                 default: false
               },
               case_sensitive: {
@@ -380,43 +386,54 @@ export class WordPressOrgMCPServer {
             required: ['slug']
           }
         }
-      ]
+      ] as Array<{ name: ToolName; description: string; inputSchema: Record<string, unknown> }>).map((tool) => ({
+        ...tool,
+        inputSchema: {
+          type: 'object',
+          ...toolInputJsonSchema(TOOL_SCHEMAS[tool.name]),
+        },
+      }))
     }));
 
     this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
       try {
         const { name, arguments: args } = request.params;
-
-        switch (name) {
-          case 'search_plugins':
-            return await this.handleSearchPlugins(args);
-          case 'get_plugin_info':
-            return await this.handleGetPluginInfo(args);
-          case 'download_plugin':
-            return await this.handleDownloadPlugin(args);
-          case 'extract_plugin':
-            return await this.handleExtractPlugin(args);
-          case 'list_plugin_files':
-            return await this.handleListPluginFiles(args);
-          case 'read_plugin_file':
-            return await this.handleReadPluginFile(args);
-          case 'search_plugin_code':
-            return await this.handleSearchPluginCode(args);
-          case 'compare_plugins':
-            return await this.handleComparePlugins(args);
-          case 'get_file_diff':
-            return await this.handleGetFileDiff(args);
-          case 'list_plugin_versions':
-            return await this.handleListPluginVersions(args);
-          case 'get_plugin_readme':
-            return await this.handleGetPluginReadme(args);
-          case 'compare_plugin_versions':
-            return await this.handleComparePluginVersions(args);
-          case 'security_review':
-            return await this.handleSecurityReview(args);
-          default:
-            throw new McpError(ErrorCode.MethodNotFound, `Unknown tool: ${name}`);
+        if (!(name in TOOL_SCHEMAS)) {
+          throw new McpError(ErrorCode.MethodNotFound, `Unknown tool: ${name}`);
         }
+
+        return await withTimeout(async () => {
+          switch (name as ToolName) {
+            case 'search_plugins':
+              return await this.handleSearchPlugins(args);
+            case 'get_plugin_info':
+              return await this.handleGetPluginInfo(args);
+            case 'download_plugin':
+              return await this.handleDownloadPlugin(args);
+            case 'extract_plugin':
+              return await this.handleExtractPlugin(args);
+            case 'list_plugin_files':
+              return await this.handleListPluginFiles(args);
+            case 'read_plugin_file':
+              return await this.handleReadPluginFile(args);
+            case 'search_plugin_code':
+              return await this.handleSearchPluginCode(args);
+            case 'compare_plugins':
+              return await this.handleComparePlugins(args);
+            case 'get_file_diff':
+              return await this.handleGetFileDiff(args);
+            case 'list_plugin_versions':
+              return await this.handleListPluginVersions(args);
+            case 'get_plugin_readme':
+              return await this.handleGetPluginReadme(args);
+            case 'compare_plugin_versions':
+              return await this.handleComparePluginVersions(args);
+            case 'security_review':
+              return await this.handleSecurityReview(args);
+            default:
+              throw new McpError(ErrorCode.MethodNotFound, `Unknown tool: ${name}`);
+          }
+        }, getToolTimeoutMs(), name);
       } catch (error) {
         if (error instanceof McpError) {
           throw error;
@@ -427,7 +444,14 @@ export class WordPressOrgMCPServer {
             error.message
           );
         }
-        throw new McpError(ErrorCode.InternalError, `Tool execution failed: ${error}`);
+        if (error instanceof PathAccessError) {
+          throw new McpError(ErrorCode.InvalidParams, error.message);
+        }
+        const message = error instanceof Error ? error.message : String(error);
+        if (/Invalid tool arguments|Invalid plugin|browse|must be|cannot be combined|Provide a query/.test(message)) {
+          throw new McpError(ErrorCode.InvalidParams, message);
+        }
+        throw new McpError(ErrorCode.InternalError, `Tool execution failed: ${message}`);
       }
     });
   }
@@ -438,23 +462,28 @@ export class WordPressOrgMCPServer {
    * @returns MCP response with a JSON array of matching plugins
    * @throws PluginQueryError when the arguments are invalid or the directory request fails
    */
-  private async handleSearchPlugins(args: any) {
-    const plugins = await this.api.searchPlugins({
-      query: args?.query,
-      tag: args?.tag,
-      browse: args?.browse,
-      page: args?.page,
-      limit: args?.limit
-    });
-
+  private textResult(text: string, untrustedSource?: string) {
     return {
       content: [
         {
           type: 'text' as const,
-          text: JSON.stringify(plugins, null, 2)
+          text: untrustedSource ? wrapUntrustedContent(untrustedSource, text) : text
         }
       ]
     };
+  }
+
+  private async handleSearchPlugins(args: unknown) {
+    const input = parseToolArgs('search_plugins', args);
+    const plugins = await this.api.searchPlugins({
+      query: input.query,
+      tag: input.tag,
+      browse: input.browse,
+      page: input.page,
+      limit: input.limit
+    });
+
+    return this.textResult(JSON.stringify(plugins, null, 2), 'wordpress.org');
   }
 
   /**
@@ -463,22 +492,15 @@ export class WordPressOrgMCPServer {
    * @returns MCP response with detailed plugin information
    * @throws McpError if plugin is not found
    */
-  private async handleGetPluginInfo(args: any) {
-    const { slug } = args;
+  private async handleGetPluginInfo(args: unknown) {
+    const { slug } = parseToolArgs('get_plugin_info', args);
     const info = await this.api.getPluginInfo(slug);
 
     if (!info) {
       throw new McpError(ErrorCode.InvalidRequest, `Plugin not found: ${slug}`);
     }
 
-    return {
-      content: [
-        {
-          type: 'text' as const,
-          text: JSON.stringify(info, null, 2)
-        }
-      ]
-    };
+    return this.textResult(JSON.stringify(info, null, 2), 'wordpress.org');
   }
 
   /**
@@ -487,8 +509,8 @@ export class WordPressOrgMCPServer {
    * @returns MCP response with the path where plugin was downloaded
    * @throws McpError if download fails
    */
-  private async handleDownloadPlugin(args: any) {
-    const { slug, version = 'latest' } = args;
+  private async handleDownloadPlugin(args: unknown) {
+    const { slug, version = 'latest' } = parseToolArgs('download_plugin', args);
     const filePath = await this.api.downloadPlugin(slug, version);
 
     if (!filePath) {
@@ -511,13 +533,15 @@ export class WordPressOrgMCPServer {
    * @returns MCP response with extraction path and file count
    * @throws McpError if extraction fails or ZIP file not found
    */
-  private async handleExtractPlugin(args: any) {
-    const { slug, zip_path } = args;
+  private async handleExtractPlugin(args: unknown) {
+    const { slug, zip_path } = parseToolArgs('extract_plugin', args);
     let zipPath = zip_path;
 
-    if (!zipPath) {
+    if (zipPath) {
+      zipPath = await resolvePathWithinRoot(this.api.cacheDir, zipPath);
+    } else {
       // Try to find the downloaded ZIP
-      zipPath = await this.api.downloadPlugin(slug);
+      zipPath = await this.api.downloadPlugin(slug) ?? undefined;
       if (!zipPath) {
         throw new McpError(ErrorCode.InvalidRequest, `Plugin ZIP not found: ${slug}`);
       }
@@ -543,8 +567,8 @@ export class WordPressOrgMCPServer {
    * @param args - Tool arguments containing plugin slug and optional file extension filter
    * @returns MCP response with newline-separated list of plugin files
    */
-  private async handleListPluginFiles(args: any) {
-    const { slug, extension } = args;
+  private async handleListPluginFiles(args: unknown) {
+    const { slug, extension } = parseToolArgs('list_plugin_files', args);
     assertValidSlug(slug);
     const extractPath = resolveWithin(this.extractor.extractDir, slug);
     if (!extractPath) throw new McpError(ErrorCode.InvalidParams, 'Invalid plugin path');
@@ -552,14 +576,7 @@ export class WordPressOrgMCPServer {
 
     const files = await this.extractor.getPluginFiles(extracted, extension);
 
-    return {
-      content: [
-        {
-          type: 'text' as const,
-          text: files.join('\n')
-        }
-      ]
-    };
+    return this.textResult(files.join('\n'), 'plugin-files');
   }
 
   /**
@@ -568,8 +585,8 @@ export class WordPressOrgMCPServer {
    * @returns MCP response with file contents
    * @throws McpError if file is not found
    */
-  private async handleReadPluginFile(args: any) {
-    const { slug, file_path } = args;
+  private async handleReadPluginFile(args: unknown) {
+    const { slug, file_path } = parseToolArgs('read_plugin_file', args);
     assertValidSlug(slug);
     const extractPath = resolveWithin(this.extractor.extractDir, slug);
     if (!extractPath) throw new McpError(ErrorCode.InvalidParams, 'Invalid plugin path');
@@ -580,14 +597,7 @@ export class WordPressOrgMCPServer {
       throw new McpError(ErrorCode.InvalidRequest, `File not found: ${file_path}`);
     }
 
-    return {
-      content: [
-        {
-          type: 'text' as const,
-          text: content
-        }
-      ]
-    };
+    return this.textResult(content, 'plugin-file');
   }
 
   /**
@@ -598,10 +608,10 @@ export class WordPressOrgMCPServer {
    * @returns MCP response with "file:line: text" matches and a summary line
    * @throws McpError if the plugin cannot be fetched or the pattern is invalid
    */
-  private async handleSearchPluginCode(args: any) {
-    const { slug, pattern, version, regex = false, case_sensitive = false, extension } = args;
+  private async handleSearchPluginCode(args: unknown) {
+    const { slug, pattern, version, regex = false, case_sensitive = false, extension, max_results } = parseToolArgs('search_plugin_code', args);
     assertValidSlug(slug);
-    const maxResults = Math.min(Math.max(Math.floor(Number(args.max_results) || 100), 1), 1000);
+    const maxResults = max_results ?? 100;
 
     let root: string;
     if (version) {
@@ -637,14 +647,7 @@ export class WordPressOrgMCPServer {
       summary += ` Stopped at ${maxResults} matches; narrow the pattern or raise max_results to see more.`;
     }
 
-    return {
-      content: [
-        {
-          type: 'text' as const,
-          text: [summary, ...lines].join('\n')
-        }
-      ]
-    };
+    return this.textResult([summary, ...lines].join('\n'), 'plugin-code');
   }
 
   /**
@@ -674,8 +677,9 @@ export class WordPressOrgMCPServer {
    * @returns MCP response with comparison results (summary or detailed JSON)
    * @throws McpError if download or extraction fails
    */
-  private async handleComparePlugins(args: any) {
-    const { local_path, wp_org_slug, format = 'summary' } = args;
+  private async handleComparePlugins(args: unknown) {
+    const { local_path, wp_org_slug, format = 'summary' } = parseToolArgs('compare_plugins', args);
+    const localPath = await resolvePathWithinRoot(getAllowedRoot(), local_path);
 
     // Ensure WordPress.org plugin is downloaded and extracted
     const zipPath = await this.api.downloadPlugin(wp_org_slug);
@@ -689,27 +693,12 @@ export class WordPressOrgMCPServer {
     }
 
     const remoteRoot = await this.extractor.getPluginRoot(extracted);
-    const comparison = await this.comparator.comparePlugins(local_path, remoteRoot);
+    const comparison = await this.comparator.comparePlugins(localPath, remoteRoot);
 
     if (format === 'summary') {
-      return {
-        content: [
-          {
-            type: 'text' as const,
-            text: this.comparator.formatComparisonSummary(comparison)
-          }
-        ]
-      };
-    } else {
-      return {
-        content: [
-          {
-            type: 'text' as const,
-            text: JSON.stringify(comparison, null, 2)
-          }
-        ]
-      };
+      return this.textResult(this.comparator.formatComparisonSummary(comparison), 'plugin-compare');
     }
+    return this.textResult(JSON.stringify(comparison, null, 2), 'plugin-compare');
   }
 
   /**
@@ -719,8 +708,9 @@ export class WordPressOrgMCPServer {
    * @returns MCP response with file diff or status message
    * @throws McpError if download, extraction, or file comparison fails
    */
-  private async handleGetFileDiff(args: any) {
-    const { local_path, wp_org_slug, file_path } = args;
+  private async handleGetFileDiff(args: unknown) {
+    const { local_path, wp_org_slug, file_path } = parseToolArgs('get_file_diff', args);
+    const localPath = await resolvePathWithinRoot(getAllowedRoot(), local_path);
 
     // Ensure WordPress.org plugin is downloaded and extracted
     const zipPath = await this.api.downloadPlugin(wp_org_slug);
@@ -734,20 +724,16 @@ export class WordPressOrgMCPServer {
     }
 
     const remoteRoot = await this.extractor.getPluginRoot(extracted);
-    const fileComparison = await this.comparator.compareFile(local_path, remoteRoot, file_path);
+    const fileComparison = await this.comparator.compareFile(localPath, remoteRoot, file_path);
 
     if (!fileComparison) {
       throw new McpError(ErrorCode.InvalidRequest, `File not found in either plugin: ${file_path}`);
     }
 
-    return {
-      content: [
-        {
-          type: 'text' as const,
-          text: fileComparison.diff || `File ${file_path} is ${fileComparison.status}`
-        }
-      ]
-    };
+    return this.textResult(
+      fileComparison.diff || `File ${file_path} is ${fileComparison.status}`,
+      'plugin-diff'
+    );
   }
   /**
    * Handle list_plugin_versions tool requests.
@@ -755,22 +741,15 @@ export class WordPressOrgMCPServer {
    * @returns MCP response with the latest version and all released versions
    * @throws McpError if plugin is not found
    */
-  private async handleListPluginVersions(args: any) {
-    const { slug } = args;
+  private async handleListPluginVersions(args: unknown) {
+    const { slug } = parseToolArgs('list_plugin_versions', args);
     const versions = await this.api.getPluginVersions(slug);
 
     if (!versions) {
       throw new McpError(ErrorCode.InvalidRequest, `Plugin not found: ${slug}`);
     }
 
-    return {
-      content: [
-        {
-          type: 'text' as const,
-          text: JSON.stringify(versions, null, 2)
-        }
-      ]
-    };
+    return this.textResult(JSON.stringify(versions, null, 2), 'wordpress.org');
   }
 
   /**
@@ -779,8 +758,8 @@ export class WordPressOrgMCPServer {
    * @returns MCP response with the requested readme section(s) as plain text
    * @throws McpError if plugin or section is not found
    */
-  private async handleGetPluginReadme(args: any) {
-    const { slug, section } = args;
+  private async handleGetPluginReadme(args: unknown) {
+    const { slug, section } = parseToolArgs('get_plugin_readme', args);
     const sections = await this.api.getPluginReadme(slug);
 
     if (!sections) {
@@ -802,14 +781,7 @@ export class WordPressOrgMCPServer {
         .join('\n\n');
     }
 
-    return {
-      content: [
-        {
-          type: 'text' as const,
-          text
-        }
-      ]
-    };
+    return this.textResult(text, 'plugin-readme');
   }
 
   /**
@@ -819,9 +791,10 @@ export class WordPressOrgMCPServer {
    * @returns MCP response with comparison results (summary or detailed JSON)
    * @throws McpError if a version cannot be downloaded or extracted
    */
-  private async handleComparePluginVersions(args: any) {
-    const { slug, from_version, format = 'summary' } = args;
-    let { to_version = 'latest' } = args;
+  private async handleComparePluginVersions(args: unknown) {
+    const parsed = parseToolArgs('compare_plugin_versions', args);
+    const { slug, from_version, format = 'summary' } = parsed;
+    let { to_version = 'latest' } = parsed;
 
     if (to_version === 'latest') {
       const info = await this.api.getPluginInfo(slug);
@@ -845,16 +818,12 @@ export class WordPressOrgMCPServer {
       remote: from_version
     });
 
-    return {
-      content: [
-        {
-          type: 'text' as const,
-          text: format === 'summary'
-            ? this.comparator.formatVersionSummary(comparison, from_version, to_version)
-            : JSON.stringify(comparison, null, 2)
-        }
-      ]
-    };
+    return this.textResult(
+      format === 'summary'
+        ? this.comparator.formatVersionSummary(comparison, from_version, to_version)
+        : JSON.stringify(comparison, null, 2),
+      'plugin-compare'
+    );
   }
 
   /**
@@ -865,10 +834,11 @@ export class WordPressOrgMCPServer {
    * @returns MCP response with a text report or JSON findings
    * @throws McpError if a version cannot be downloaded or extracted
    */
-  private async handleSecurityReview(args: any) {
-    const { slug, from_version, format = 'summary' } = args;
+  private async handleSecurityReview(args: unknown) {
+    const parsed = parseToolArgs('security_review', args);
+    const { slug, from_version, format = 'summary' } = parsed;
     assertValidSlug(slug);
-    let { to_version = 'latest' } = args;
+    let { to_version = 'latest' } = parsed;
 
     if (to_version === 'latest') {
       const info = await this.api.getPluginInfo(slug);
@@ -896,16 +866,12 @@ export class WordPressOrgMCPServer {
       title = `Security review of ${slug} ${to_version}`;
     }
 
-    return {
-      content: [
-        {
-          type: 'text' as const,
-          text: format === 'detailed'
-            ? JSON.stringify({ slug, from_version, to_version, ...report }, null, 2)
-            : formatSecurityReport(report, title)
-        }
-      ]
-    };
+    return this.textResult(
+      format === 'detailed'
+        ? JSON.stringify({ slug, from_version, to_version, ...report }, null, 2)
+        : formatSecurityReport(report, title),
+      'plugin-security-review'
+    );
   }
 
   /**
@@ -938,6 +904,6 @@ export class WordPressOrgMCPServer {
   async run() {
     const transport = new StdioServerTransport();
     await this.server.connect(transport);
-    console.error('WordPress.org MCP server running on stdio');
+    logger.info('WordPress.org MCP server running on stdio');
   }
 }

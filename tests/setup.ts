@@ -12,7 +12,7 @@ beforeAll(async () => {
   for (const dir of testDirs) {
     try {
       await fs.mkdir(dir, { recursive: true });
-    } catch (error) {
+    } catch {
       // Directory might already exist
     }
   }
@@ -29,7 +29,7 @@ afterAll(async () => {
   for (const dir of testDirs) {
     try {
       await fs.rm(dir, { recursive: true, force: true });
-    } catch (error) {
+    } catch {
       // Directory might not exist
     }
   }

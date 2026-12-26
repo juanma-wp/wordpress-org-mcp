@@ -19,7 +19,7 @@ function infoResponse(version: string) {
 }
 
 function zipResponse(body: Readable) {
-  return { ok: true, body };
+  return { ok: true, status: 200, headers: { get: () => null }, body };
 }
 
 describe('WordPressOrgAPI', () => {

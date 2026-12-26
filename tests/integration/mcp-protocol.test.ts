@@ -1,12 +1,14 @@
-import { TestMCPClient, callTool, listTools } from '../utils/test-client.js';
+import { TestMCPClient, callTool, listTools, toolText } from '../utils/test-client.js';
 import { cleanupTestDirectories, setupTestDirectories, getTimeout } from '../utils/test-helpers.js';
+
+const SUITE = 'protocol';
 
 describe('MCP Protocol Integration', () => {
   let testClient: TestMCPClient;
 
   beforeAll(async () => {
-    await setupTestDirectories();
-    testClient = new TestMCPClient();
+    await setupTestDirectories(SUITE);
+    testClient = new TestMCPClient(SUITE);
     await testClient.connect();
   }, getTimeout(30000));
 
@@ -14,7 +16,7 @@ describe('MCP Protocol Integration', () => {
     if (testClient) {
       await testClient.disconnect();
     }
-    await cleanupTestDirectories();
+    await cleanupTestDirectories(SUITE);
   }, getTimeout(10000));
 
   describe('Server Initialization', () => {
@@ -91,7 +93,7 @@ describe('MCP Protocol Integration', () => {
       expect(response.content[0]).toHaveProperty('text');
 
       // Parse the JSON response
-      const pluginInfo = JSON.parse(response.content[0].text);
+      const pluginInfo = JSON.parse(toolText(response));
       expect(pluginInfo).toHaveProperty('name');
       expect(pluginInfo).toHaveProperty('slug', 'hello-dolly');
       expect(pluginInfo).toHaveProperty('version');
@@ -154,7 +156,7 @@ describe('MCP Protocol Integration', () => {
       expect(response.content[0]).toHaveProperty('text');
 
       // Validate content is valid JSON
-      const plugins = JSON.parse(response.content[0].text);
+      const plugins = JSON.parse(toolText(response));
       expect(Array.isArray(plugins)).toBe(true);
       expect(plugins.length).toBeLessThanOrEqual(3);
 

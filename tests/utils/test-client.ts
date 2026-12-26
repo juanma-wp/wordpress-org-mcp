@@ -10,6 +10,8 @@ export class TestMCPClient {
   private client: Client | null = null;
   private transport: StdioClientTransport | null = null;
 
+  constructor(private readonly suite = 'shared') {}
+
   /**
    * Start the MCP server and create a client connection.
    */
@@ -26,8 +28,9 @@ export class TestMCPClient {
       env: {
         ...process.env,
         // Use test directories to avoid conflicts
-        WP_MCP_CACHE_DIR: path.join(process.cwd(), 'test-cache'),
-        WP_MCP_EXTRACT_DIR: path.join(process.cwd(), 'test-extracted')
+        WP_MCP_CACHE_DIR: path.join(process.cwd(), `test-cache-${this.suite}`),
+        WP_MCP_EXTRACT_DIR: path.join(process.cwd(), `test-extracted-${this.suite}`),
+        WP_MCP_ALLOWED_ROOT: process.cwd()
       }
     });
 
@@ -57,7 +60,7 @@ export class TestMCPClient {
     if (this.client) {
       try {
         await this.client.close();
-      } catch (error) {
+      } catch {
         // Ignore close errors during cleanup
       }
     }
@@ -65,7 +68,7 @@ export class TestMCPClient {
     if (this.transport) {
       try {
         await this.transport.close();
-      } catch (error) {
+      } catch {
         // Ignore close errors during cleanup
       }
     }
@@ -97,9 +100,22 @@ export async function createTestClient(): Promise<TestMCPClient> {
 /**
  * Utility function to call an MCP tool and return the result.
  */
-export async function callTool(client: Client, name: string, arguments_?: any) {
+export async function callTool(client: Client, name: string, arguments_?: Record<string, unknown>) {
   const response = await client.callTool({ name, arguments: arguments_ || {} });
   return response;
+}
+
+export function toolText(response: { content?: Array<{ text?: string }> }): string {
+  const text = response.content?.[0]?.text ?? '';
+  const lines = text.split('\n');
+  if (
+    lines.length >= 4 &&
+    lines[0]?.startsWith('BEGIN UNTRUSTED CONTENT (') &&
+    lines[lines.length - 1]?.startsWith('END UNTRUSTED CONTENT (')
+  ) {
+    return lines.slice(2, -1).join('\n');
+  }
+  return text;
 }
 
 /**

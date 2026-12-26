@@ -1,4 +1,4 @@
-import { TestMCPClient, callTool } from '../utils/test-client.js';
+import { TestMCPClient, callTool, toolText } from '../utils/test-client.js';
 import {
   cleanupTestDirectories,
   setupTestDirectories,
@@ -6,15 +6,16 @@ import {
   getTimeout,
   retry
 } from '../utils/test-helpers.js';
-import * as path from 'path';
+
+const SUITE = 'tools';
 
 describe('MCP Tool Functionality Integration', () => {
   let testClient: TestMCPClient;
   const testPluginSlug = 'hello-dolly'; // Small, stable plugin for testing
 
   beforeAll(async () => {
-    await setupTestDirectories();
-    testClient = new TestMCPClient();
+    await setupTestDirectories(SUITE);
+    testClient = new TestMCPClient(SUITE);
     await testClient.connect();
   }, getTimeout(30000));
 
@@ -22,7 +23,7 @@ describe('MCP Tool Functionality Integration', () => {
     if (testClient) {
       await testClient.disconnect();
     }
-    await cleanupTestDirectories();
+    await cleanupTestDirectories(SUITE);
   }, getTimeout(10000));
 
   describe('search_plugins tool', () => {
@@ -36,7 +37,7 @@ describe('MCP Tool Functionality Integration', () => {
         });
       }) as any;
 
-      const plugins = JSON.parse(response.content[0].text);
+      const plugins = JSON.parse(toolText(response));
       expect(Array.isArray(plugins)).toBe(true);
       // Allow for empty results in case of API issues
       expect(plugins.length).toBeLessThanOrEqual(5);
@@ -72,7 +73,7 @@ describe('MCP Tool Functionality Integration', () => {
         limit: 3
       }) as any;
 
-      const plugins = JSON.parse(response.content[0].text);
+      const plugins = JSON.parse(toolText(response));
       expect(plugins.length).toBeGreaterThan(0);
       expect(plugins.length).toBeLessThanOrEqual(3);
       expect(plugins.every((plugin: { tags: string[] }) => plugin.tags.includes('contact-form'))).toBe(true);
@@ -97,7 +98,7 @@ describe('MCP Tool Functionality Integration', () => {
         limit: 2
       }) as any;
 
-      const plugins = JSON.parse(response.content[0].text);
+      const plugins = JSON.parse(toolText(response));
       expect(plugins.length).toBeLessThanOrEqual(2);
     }, getTimeout(10000));
 
@@ -109,7 +110,7 @@ describe('MCP Tool Functionality Integration', () => {
         limit: 5
       }) as any;
 
-      const plugins = JSON.parse(response.content[0].text);
+      const plugins = JSON.parse(toolText(response));
       expect(Array.isArray(plugins)).toBe(true);
       expect(plugins.length).toBe(0);
     }, getTimeout(10000));
@@ -123,7 +124,7 @@ describe('MCP Tool Functionality Integration', () => {
         slug: testPluginSlug
       }) as any;
 
-      const pluginInfo = JSON.parse(response.content[0].text);
+      const pluginInfo = JSON.parse(toolText(response));
       expect(pluginInfo).toHaveProperty('name');
       expect(pluginInfo).toHaveProperty('slug', testPluginSlug);
       expect(pluginInfo).toHaveProperty('version');
@@ -167,9 +168,9 @@ describe('MCP Tool Functionality Integration', () => {
         });
       }) as any;
 
-      expect(response.content[0].text).toContain('Plugin downloaded to:');
+      expect(toolText(response)).toContain('Plugin downloaded to:');
       // "latest" is cached under the resolved version, e.g. hello-dolly.1.7.2.zip
-      expect(response.content[0].text).toMatch(new RegExp(`${testPluginSlug}\\.[0-9.]+\\.zip`));
+      expect(toolText(response)).toMatch(new RegExp(`${testPluginSlug}\\.[0-9.]+\\.zip`));
     }, getTimeout(30000));
 
     test('should handle version parameter', async () => {
@@ -180,7 +181,7 @@ describe('MCP Tool Functionality Integration', () => {
         version: 'latest'
       }) as any;
 
-      expect(response.content[0].text).toContain('Plugin downloaded to:');
+      expect(toolText(response)).toContain('Plugin downloaded to:');
     }, getTimeout(20000));
 
     test('should handle invalid plugin download', async () => {
@@ -210,8 +211,8 @@ describe('MCP Tool Functionality Integration', () => {
         slug: testPluginSlug
       }) as any;
 
-      expect(response.content[0].text).toContain('Plugin extracted to:');
-      expect(response.content[0].text).toContain('Files:');
+      expect(toolText(response)).toContain('Plugin extracted to:');
+      expect(toolText(response)).toContain('Files:');
     }, getTimeout(30000));
 
     test('should handle extraction of non-downloaded plugin', async () => {
@@ -240,7 +241,7 @@ describe('MCP Tool Functionality Integration', () => {
           slug: testPluginSlug
         }) as any;
 
-        const files = response.content[0].text.split('\n').filter((f: string) => f.trim());
+        const files = toolText(response).split('\n').filter((f: string) => f.trim());
         expect(files.length).toBeGreaterThan(0);
 
         // Should have at least some files
@@ -259,7 +260,7 @@ describe('MCP Tool Functionality Integration', () => {
         extension: '.php'
       }) as any;
 
-      const files = response.content[0].text.split('\n').filter((f: string) => f.trim());
+      const files = toolText(response).split('\n').filter((f: string) => f.trim());
       files.forEach((file: string) => {
         expect(file.endsWith('.php')).toBe(true);
       });
@@ -282,7 +283,7 @@ describe('MCP Tool Functionality Integration', () => {
           slug: testPluginSlug
         }) as any;
 
-        const files = listResponse.content[0].text.split('\n').filter((f: string) => f.trim());
+        const files = toolText(listResponse).split('\n').filter((f: string) => f.trim());
         expect(files.length).toBeGreaterThan(0);
 
         // Try to read the first PHP file found
@@ -293,7 +294,7 @@ describe('MCP Tool Functionality Integration', () => {
             file_path: phpFiles[0]
           }) as any;
 
-          expect(response.content[0].text).toContain('<?php');
+          expect(toolText(response)).toContain('<?php');
         } else {
           // If no PHP files, just check that we can read any file
           const response = await callTool(client, 'read_plugin_file', {
@@ -301,8 +302,8 @@ describe('MCP Tool Functionality Integration', () => {
             file_path: files[0]
           }) as any;
 
-          expect(response.content[0].text).toBeDefined();
-          expect(typeof response.content[0].text).toBe('string');
+          expect(toolText(response)).toBeDefined();
+          expect(typeof toolText(response)).toBe('string');
         }
       } catch (error) {
         // If the test fails due to network issues, just verify the error handling works
@@ -344,9 +345,9 @@ describe('MCP Tool Functionality Integration', () => {
         format: 'summary'
       }) as any;
 
-      expect(response.content[0].text).toContain('Plugin Comparison Summary');
-      expect(response.content[0].text).toContain('Files Analysis:');
-      expect(response.content[0].text).toContain('Total:');
+      expect(toolText(response)).toContain('Plugin Comparison Summary');
+      expect(toolText(response)).toContain('Files Analysis:');
+      expect(toolText(response)).toContain('Total:');
     }, getTimeout(30000));
 
     test('should provide detailed comparison format', async () => {
@@ -362,7 +363,7 @@ describe('MCP Tool Functionality Integration', () => {
         format: 'detailed'
       }) as any;
 
-      const comparison = JSON.parse(response.content[0].text);
+      const comparison = JSON.parse(toolText(response));
       expect(comparison).toHaveProperty('localPath');
       expect(comparison).toHaveProperty('remotePath');
       expect(comparison).toHaveProperty('files');
@@ -387,8 +388,8 @@ describe('MCP Tool Functionality Integration', () => {
       }) as any;
 
       // Should contain diff information or status
-      expect(response.content[0].text).toBeDefined();
-      expect(typeof response.content[0].text).toBe('string');
+      expect(toolText(response)).toBeDefined();
+      expect(typeof toolText(response)).toBe('string');
     }, getTimeout(30000));
 
     test('should handle non-existent file in diff', async () => {
@@ -414,7 +415,7 @@ describe('MCP Tool Functionality Integration', () => {
         return await callTool(client, 'list_plugin_versions', { slug: testPluginSlug });
       }) as any;
 
-      const result = JSON.parse(response.content[0].text);
+      const result = JSON.parse(toolText(response));
       expect(result.slug).toBe(testPluginSlug);
       expect(result.versions.length).toBeGreaterThan(1);
       expect(result.versions[0]).toBe(result.latest);
@@ -438,7 +439,7 @@ describe('MCP Tool Functionality Integration', () => {
         return await callTool(client, 'get_plugin_readme', { slug: testPluginSlug });
       }) as any;
 
-      const text = response.content[0].text;
+      const text = toolText(response);
       expect(text).toContain('## description');
       expect(text).not.toMatch(/<p>/);
     }, getTimeout(15000));
@@ -457,7 +458,7 @@ describe('MCP Tool Functionality Integration', () => {
       const client = testClient.getClient();
 
       const versionsResponse = await callTool(client, 'list_plugin_versions', { slug: testPluginSlug }) as any;
-      const { versions, latest } = JSON.parse(versionsResponse.content[0].text);
+      const { versions, latest } = JSON.parse(toolText(versionsResponse));
       const older = versions[versions.length - 1];
 
       const response = await callTool(client, 'compare_plugin_versions', {
@@ -465,7 +466,7 @@ describe('MCP Tool Functionality Integration', () => {
         from_version: older
       }) as any;
 
-      const text = response.content[0].text;
+      const text = toolText(response);
       expect(text).toContain(`Changes from ${older} to ${latest}`);
       expect(text).toMatch(/Changed:\s+\d+ files/);
     }, getTimeout(60000));
@@ -474,7 +475,7 @@ describe('MCP Tool Functionality Integration', () => {
       const client = testClient.getClient();
 
       const versionsResponse = await callTool(client, 'list_plugin_versions', { slug: testPluginSlug }) as any;
-      const { versions } = JSON.parse(versionsResponse.content[0].text);
+      const { versions } = JSON.parse(toolText(versionsResponse));
 
       const response = await callTool(client, 'compare_plugin_versions', {
         slug: testPluginSlug,
@@ -483,7 +484,7 @@ describe('MCP Tool Functionality Integration', () => {
         format: 'detailed'
       }) as any;
 
-      const comparison = JSON.parse(response.content[0].text);
+      const comparison = JSON.parse(toolText(response));
       expect(Array.isArray(comparison.files)).toBe(true);
       comparison.files.filter((f: any) => f.diff).forEach((f: any) => {
         expect(f.diff).toContain(`\t${versions[1]}`);
@@ -513,7 +514,7 @@ describe('MCP Tool Functionality Integration', () => {
         pattern: 'add_action'
       }) as any;
 
-      const text = response.content[0].text;
+      const text = toolText(response);
       expect(text).toMatch(/^\d+ matches in \d+ files/);
       expect(text).toMatch(/hello\.php:\d+: .*add_action/);
     }, getTimeout(30000));
@@ -528,7 +529,7 @@ describe('MCP Tool Functionality Integration', () => {
         regex: true
       }) as any;
 
-      const text = response.content[0].text;
+      const text = toolText(response);
       expect(text).toContain('hello-dolly 1.6');
       expect(text).toMatch(/hello\.php:\d+: function hello_dolly/);
     }, getTimeout(30000));
@@ -541,7 +542,7 @@ describe('MCP Tool Functionality Integration', () => {
         pattern: 'this-text-does-not-exist-anywhere'
       }) as any;
 
-      expect(response.content[0].text).toMatch(/^No matches/);
+      expect(toolText(response)).toMatch(/^No matches/);
     }, getTimeout(30000));
 
     test('should reject an invalid regular expression', async () => {
@@ -558,7 +559,7 @@ describe('MCP Tool Functionality Integration', () => {
       const client = testClient.getClient();
 
       const versionsResponse = await callTool(client, 'list_plugin_versions', { slug: testPluginSlug }) as any;
-      const { versions, latest } = JSON.parse(versionsResponse.content[0].text);
+      const { versions, latest } = JSON.parse(toolText(versionsResponse));
       const older = versions[versions.length - 1];
 
       const response = await callTool(client, 'security_review', {
@@ -566,7 +567,7 @@ describe('MCP Tool Functionality Integration', () => {
         from_version: older
       }) as any;
 
-      const text = response.content[0].text;
+      const text = toolText(response);
       expect(text).toContain(`Security review of ${testPluginSlug} ${older} → ${latest}`);
       expect(text).toMatch(/Changed PHP files: \d+/);
       expect(text).toContain('## Protections removed');
@@ -581,7 +582,7 @@ describe('MCP Tool Functionality Integration', () => {
         format: 'detailed'
       }) as any;
 
-      const report = JSON.parse(response.content[0].text);
+      const report = JSON.parse(toolText(response));
       expect(report.mode).toBe('full');
       expect(report.filesScanned).toBeGreaterThan(0);
       expect(Array.isArray(report.findings)).toBe(true);
