@@ -1,8 +1,19 @@
 import { mkdtemp, writeFile, readFile } from 'node:fs/promises';
-import { crc32 } from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
 import { PluginExtractor } from '../src/plugin-extractor';
+
+/** CRC-32 used by ZIP local/central headers. Implemented here because zlib.crc32 needs Node 20.15+. */
+function crc32(data: Buffer): number {
+  let crc = 0xffffffff;
+  for (const byte of data) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) {
+      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
 
 function dosTimeDate(date = new Date()) {
   const time =
@@ -25,7 +36,7 @@ function buildStoredZip(entries: Array<{ name: string; data: Buffer }>): Buffer 
 
   for (const entry of entries) {
     const name = Buffer.from(entry.name, 'utf8');
-    const crc = crc32(entry.data) >>> 0;
+    const crc = crc32(entry.data);
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
     local.writeUInt16LE(20, 4);
